@@ -29,7 +29,7 @@ class DoubaoWebCollector(WebCollector):
     USER_MARK = "justify-end"
     BODY = ".md-box-root"
 
-    def _run(self, page: Page, prompt: str, deep_mode: bool) -> tuple[str, list[tuple[str, str]]]:
+    def _run(self, page: Page, prompt: str, deep_mode: bool, web_search: bool = True) -> tuple[str, list[tuple[str, str]]]:
         # 未在豆包页面（首次打开）→ 回首页；在历史会话页 → 回首页，保证新会话隔离
         if "doubao.com" not in page.url or page.url.rstrip("/").split("/")[-1].isdigit():
             page.goto(self.home_url, wait_until="domcontentloaded", timeout=60_000)

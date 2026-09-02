@@ -53,7 +53,7 @@ class WebCollector(BaseCollector):
 
     # ------------------------------------------------------------ 入口
 
-    def collect(self, prompt: str, deep_mode: bool = False) -> CollectResult:
+    def collect(self, prompt: str, deep_mode: bool = False, web_search: bool = True) -> CollectResult:
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as pw:
@@ -61,7 +61,7 @@ class WebCollector(BaseCollector):
             context = browser.contexts[0]
             page = context.new_page()
             try:
-                answer, links = self._run(page, prompt, deep_mode)
+                answer, links = self._run(page, prompt, deep_mode, web_search)
             finally:
                 page.close()
         # 页面 DOM 里的引用 <a> 不一定出现在正文文本中，转成 Markdown 链接
@@ -77,8 +77,12 @@ class WebCollector(BaseCollector):
         )
 
     @abstractmethod
-    def _run(self, page: Page, prompt: str, deep_mode: bool) -> tuple[str, list[tuple[str, str]]]:
-        """子类实现：驱动单页对话，返回 (回答正文, [(链接URL, 链接标题), ...])。"""
+    def _run(self, page: Page, prompt: str, deep_mode: bool, web_search: bool) -> tuple[str, list[tuple[str, str]]]:
+        """子类实现：驱动单页对话，返回 (回答正文, [(链接URL, 链接标题), ...])。
+
+        web_search 对应词库「开启联网搜索」勾选：平台有显式联网开关时必须跟随；
+        无开关的平台（豆包/Kimi 自主决定是否检索）可忽略该参数。
+        """
         raise NotImplementedError
 
     # ------------------------------------------------------------ 公共工具

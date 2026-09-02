@@ -40,6 +40,7 @@ class PromptRecord:
     platforms: list[str] = field(default_factory=list)
     enabled: bool = False
     deep_mode: bool = False      # 开启深度思考
+    web_search: bool = True      # 开启联网搜索（决定是否有引用信源）
     interval_minutes: Optional[int] = None
     concurrency: Optional[int] = None
     code: str = ""  # 词库编号（仅用于展示）
@@ -98,6 +99,7 @@ class GeoMonitorPipeline:
                 platforms=[str(p) for p in (fields.get("目标测试平台") or [])],
                 enabled=bool(fields.get("启用状态")),
                 deep_mode=bool(fields.get("开启深度思考")),
+                web_search=bool(fields.get("开启联网搜索", True)),
                 code=str(fields.get("词库编号") or ""),
             )
             params = parse_dispatch_params(str(fields.get("调度参数") or ""))
@@ -142,7 +144,9 @@ class GeoMonitorPipeline:
 
         # 1) 采集
         self.console.print(f"  [cyan]▶[/cyan] [{platform}] 采集中（deep={prompt.deep_mode}）{note}")
-        result = collector.collect(prompt.prompt, deep_mode=prompt.deep_mode)
+        result = collector.collect(
+            prompt.prompt, deep_mode=prompt.deep_mode, web_search=prompt.web_search
+        )
 
         # 2) 质检评估
         exposure = evaluate_brand_exposure(result.answer)

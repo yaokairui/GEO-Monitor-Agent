@@ -1,11 +1,11 @@
 # 美华康辰 & 赫璞 HEPU 品牌 GEO 与 AI 搜索表现自动化监控引擎
 
-自动从飞书多维表格读取评测词库（Prompt），调度主流大模型（DeepSeek / 豆包 / Kimi）采集 AI 回答，
-对回答进行**品牌露出判定**、**实体认知质检**、**信源提取归类**，并把结果回写飞书刷新可视化看板。
+自动从飞书多维表格读取评测词库（Prompt），调度主流大模型（DeepSeek、豆包、Kimi、元宝、千问、文心一言，共 6 平台）
+采集 AI 回答，对回答进行**品牌露出判定**、**实体认知质检**、**信源提取归类**，并把结果回写飞书刷新可视化看板。
 
 ```
 飞书·评测词库表 ──读取──▶ 调度采集器 ──▶ 质检评估引擎 ──回写──▶ AI搜索评估记录表
-  (Prompt/品牌/平台)      DeepSeek/豆包/Kimi    露出·质检·信源          │ 双向关联
+  (Prompt/品牌/平台)     6大AI平台(网页优先)   露出·质检·信源        │ 双向关联
                                                                         ▼
                                                               信源引用明细表
 ```
@@ -31,11 +31,12 @@ vim .env
 
 | 变量 | 说明 |
 |---|---|
-| `DEEPSEEK_API_KEY` | DeepSeek 开放平台密钥 |
-| `DOUBAO_API_KEY` | 火山方舟密钥 |
-| `KIMI_API_KEY` | Moonshot 开放平台密钥 |
-| `DOUBAO_MODEL` | 方舟接入点 ID（`ep-xxx`）或模型 ID，默认 `doubao-seed-1-6-250615` |
+| `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | 飞书自建应用凭证 |
+| `FEISHU_APP_TOKEN` | 多维表格 app_token（浏览器地址栏 `/base/` 后的字符串） |
+| `FEISHU_PROMPT_TABLE_ID` / `FEISHU_RECORD_TABLE_ID` / `FEISHU_SOURCE_TABLE_ID` | 三张子表的 table_id |
+| `DEEPSEEK_API_KEY` / `DOUBAO_API_KEY` / `KIMI_API_KEY` | 可选，仅 API 回落模式需要 |
 
+网页采集模式（默认）不消耗任何 API 费用，无需配置大模型密钥；
 密钥未配置的平台自动跳过并打警告，不影响其他平台。
 
 ## 命令行用法
@@ -90,15 +91,21 @@ python run.py --mock                 # 用模拟回答跑全链路（验证表�
 
 ### 各平台信源口径（重要预期管理）
 
-- **DeepSeek API 无联网**：回答来自模型固有认知，无信源是正常现象，信源明细为空。
-- **Kimi（kimi-k3）**：联网档服务端搜索后，自动追加一轮追问让模型吐出参考链接（追加在回答末尾「【引用信源】」段），从而提取信源；未联网档与 DeepSeek 同理为空。免费档限速 3 次/分钟，采集器已自动限速。
+- **DeepSeek（网页采集）**：开启「智能搜索」（跟随词库「开启联网搜索」勾选）后具备联网能力，
+  会检索网页并在右侧「搜索结果」面板列出全部引用来源，采集器已自动抓取该面板进信源明细；
+  关闭联网或纯知识作答时无信源属正常现象。DeepSeek API 无联网，API 模式恒为空。
+- **Kimi（网页采集 kimi-k3）**：联网档服务端搜索后，自动追加一轮追问让模型吐出参考链接（追加在回答末尾「【引用信源】」段），从而提取信源；未联网档与 DeepSeek 同理为空。免费档限速 3 次/分钟，采集器已自动限速。
 - **豆包（网页采集）**：真实 Chrome 里像正常用户一样对话，回答内嵌引用 `<a>` 链接时自动抓取进信源明细；只有豆包实际触发联网检索时才有引用，纯知识回答为空是正常现象。
+- **元宝（网页采集）**：默认联网检索。回答末尾「源」按钮展开「引用来源」侧栏，采集器自动点开并抓取全部引用卡片（URL 在卡片 `data-url` 属性）。
+- **千问（网页采集，qianwen.com）**：默认自主联网检索，引用以「N 篇来源」圆角卡片附在回答尾部，采集器自动抓取；深度思考/联网开关为页面动态类名暂不可控，跟随页面默认行为。
+- **文心一言（网页采集，wenxin.baidu.com AI 搜索）**：默认联网的 AI 搜索形态，引用无 `<a>` 标签，URL 藏在引用条目 `data-long-press-ext-info` 属性 JSON 中，采集器已自动解析；深度思考/联网开关暂不可控。
 
 ## 网页采集模式（默认，零 API 费用）
 
-采集策略：**三家平台一律优先网页采集**（用你真实 Chrome 的登录态对话，不花 API 钱），
+采集策略：**优先网页采集**（用你真实 Chrome 的登录态对话，不花 API 钱），
 网页不可用时自动回落到 API 采集器（需密钥）。
-已接入网页采集：**豆包、DeepSeek、Kimi**。元宝/千问按同一基类扩展。
+已接入网页采集：**豆包、DeepSeek、Kimi、元宝、千问、文心一言**（全部 6 平台可用；
+元宝/千问/文心一言仅网页模式，无 API 回落）。
 
 ```bash
 # 1. 启动常驻自动化浏览器（有头窗口，保持开启、可最小化）
@@ -108,10 +115,16 @@ python run.py --mock                 # 用模拟回答跑全链路（验证表�
 .venv/bin/python scripts/browser.py login doubao
 .venv/bin/python scripts/browser.py login deepseek
 .venv/bin/python scripts/browser.py login kimi
+.venv/bin/python scripts/browser.py login yuanbao
+.venv/bin/python scripts/browser.py login qianwen
+.venv/bin/python scripts/browser.py login ernie
 
-# 3. 正常跑评测（命令与 API 模式完全一致）
-.venv/bin/python run.py                # 三平台全量
-.venv/bin/python run.py --platform 豆包
+# 3. 检查浏览器与登录态状态
+.venv/bin/python scripts/browser.py status
+
+# 4. 正常跑评测（命令与 API 模式完全一致）
+.venv/bin/python run.py                # 词库「目标测试平台」全量
+.venv/bin/python run.py --platform 元宝
 ```
 
 注意事项：
@@ -119,28 +132,82 @@ python run.py --mock                 # 用模拟回答跑全链路（验证表�
 - 平台改版导致选择器失效时，采集会明确报错（不会静默写空数据），需重新勘察选择器。
 - Kimi 网页版会自主决定是否联网，命中联网时回答自带引用链接，自动进信源明细表。
 - DeepSeek 网页版由代码控制「深度思考 / 智能搜索」两个开关，跟随词库勾选框。
+- 元宝 / 千问 / 文心一言的深度思考与联网开关暂不可代码控制，跟随页面默认行为（三者默认均联网检索）。
 - 豆包没有显式联网开关，是否检索由其自判：同一个问题措辞差一两个字（如「调养…礼盒」vs「调理…礼物」）
   就可能一个触发检索（回答顶部出现「搜索 N 个关键词，参考 M 篇资料」面板，采集器会自动展开并抓取全部信源链接），
   一个纯知识作答（无信源）。想让豆包稳定出信源，可在词库 Prompt 里带上时效/产品/品牌类措辞提高检索触发率。
+
+## 全链路流程
+
+```
+┌─────────────┐  1.读词库   ┌──────────────┐  2.采集   ┌──────────────┐
+│ 飞书·评测词库 │ ─────────▶ │ 任务拆分与并发 │ ────────▶ │ 网页/API 采集器 │
+│ 表(人工维护) │  过滤启用项  │ (ThreadPool)  │          │ 6大AI平台     │
+└─────────────┘            └──────────────┘          └──────┬───────┘
+                                                            │ 3.AI回答文本+引用链接
+┌─────────────┐  5.先写评估记录 ┌──────────────┐  4.纯函数评估 ┌──────────────┐
+│ 飞书·AI搜索  │ ◀──────────── │ 记录 record_id│ ◀────────── | 品牌露出/实体质检 │
+│ 评估记录表   │  6.再写信源明细 │ (飞书回写)    │   信源提取/打分 │ 信源归类/星级   │
+└──────┬──────┘                └──────────────┘             └──────────────┘
+       │ 双向关联
+       ▼
+┌──────────────┐      ┌────────────────────┐
+│ 信源引用明细表 │ ───▶ │ scripts/dashboard.py │
+│ (每条引用一行) │  读取  │ reports/dashboard.html│
+└──────────────┘      └────────────────────┘
+```
+
+单条词库的完整生命周期：
+
+1. **读词库**（`core/pipeline.py: fetch_prompts`）：拉取飞书「评测词库表」，过滤启用状态、
+   品牌与平台筛选；每条词库携带「开启深度思考」「开启联网搜索」勾选与「调度参数」（间隔/并发）。
+2. **任务拆分**：每条词库 × 其「目标测试平台」展开为独立任务，ThreadPoolExecutor 并发执行
+   （并发数取 CLI > 词库「调度参数」> .env 默认值），单任务异常隔离不互相影响。
+3. **采集**：按平台选择采集器（网页优先、API 回落）。网页模式通过 CDP 附身常驻 Chrome 开新标签页
+   发问，等待回答流式渲染完毕（文本静默 6~8 秒），抽取正文与引用链接。
+4. **评估**（`core/evaluator.py` 纯函数）：品牌露出四档判定 → 实体认知质检 → 按域名归类信源并
+   评质量等级 → 计算 1~5 星得分。
+5. **回写**（顺序严格）：先写「AI搜索评估记录表」拿到 record_id，再携带该 ID 批量写「信源引用明细表」，
+   双向关联字段自动打通。
+6. **看板**：`scripts/dashboard.py` 只读拉取两张表生成 ECharts HTML，或直接看飞书仪表盘。
 
 ## 项目结构
 
 ```
 ├── config/settings.py        # Pydantic 配置（.env 加载与校验）
 ├── core/
-│   ├── feishu_client.py      # tenant_token 缓存刷新、tenacity 重试、多维表格读写
+│   ├── feishu_client.py      # tenant_token 缓存刷新、tenacity 重试、多维表格读写与字段管理
 │   ├── evaluator.py          # 品牌露出 / 实体质检 / 信源提取算法（纯函数）
 │   └── pipeline.py           # 主流水线：读词库 → 采集 → 评估 → 回写（先记录后信源）
 ├── collectors/
 │   ├── base.py               # 采集器抽象基类
+│   ├── web_base.py           # 网页采集基类（CDP 附身常驻 Chrome）
 │   ├── deepseek.py           # deepseek-v4-flash/pro，thinking 参数切换思考模式
 │   ├── doubao.py             # 火山方舟，enable_search 联网 + thinking
 │   ├── kimi.py               # Moonshot，$web_search 内置联网
+│   ├── *_web.py              # 网页采集器：豆包/DeepSeek/Kimi/元宝/千问/文心一言（全部可用）
 │   └── mock.py               # 模拟采集器（端到端联调用）
-├── tests/                    # 50 个单元测试（pytest）
+├── scripts/
+│   ├── browser.py            # 常驻自动化浏览器管理（start / login / status）
+│   ├── inspect_bitable.py    # 查看多维表格结构与记录
+│   ├── backfill_quality.py   # 按最新域名规则重算回填存量信源质量
+│   └── dashboard.py          # 生成 ECharts 数据看板 HTML（reports/dashboard.html）
+├── tests/                    # 65 个单元测试（pytest）
 ├── run.py                    # CLI 入口
 └── requirements.txt
 ```
+
+## 数据看板
+
+```bash
+.venv/bin/python scripts/dashboard.py            # 全量数据 → reports/dashboard.html
+.venv/bin/python scripts/dashboard.py --days 30  # 只统计最近 30 天
+```
+
+浏览器打开 `reports/dashboard.html` 即可（ECharts 已内嵌，离线可用）。内容：
+- **扇形图组**：每个 AI 平台一张环形图，展示其引用信源的平台分布（用于针对性内容投放）；
+- **趋势图**：每日评估次数、信源总数（柱状）+ 平均得分、品牌露出率（折线）；
+- **每日明细表** 与顶部日期筛选（近 7 天 / 近 30 天 / 全部）。
 
 ## 字段排错指南
 
@@ -171,7 +238,8 @@ python run.py --mock                 # 用模拟回答跑全链路（验证表�
 - **Kimi 请求偶发 400 tokenization failed**：服务端瞬时故障，采集器已自动重试。
 - **DeepSeek 无联网**：DeepSeek 官方 API 不提供联网搜索，深度思考档仅切换思考模式，反映模型固有认知。
 - **网页采集要求**：`scripts/browser.py start` 启动的常驻 Chrome 必须保持运行（可最小化）；豆包偶发发送失败会自动重试 3 次。
-- **词库里出现元宝/ChatGPT**：本期未实现对应采集器，运行时明确提示「暂不支持」并跳过；按 `collectors/base.py` 基类新增一个采集器并在 `collectors/__init__.py` 注册即可。
+- **词库里出现不支持的平台**：运行时明确提示「暂不支持」并跳过；按 `collectors/base.py` 基类新增一个采集器并在 `collectors/__init__.py` 注册即可。
+- **飞书告警卡片**：使用说明（`使用说明.md`）中描述的误判告警机器人卡片尚未实现，当前结果以评估记录表与看板为准。
 
 ## 本地测试
 

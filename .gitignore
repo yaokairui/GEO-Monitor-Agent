@@ -16,6 +16,7 @@ venv/
 # 运行产物
 logs/
 browser_profiles/
+reports/
 .DS_Store
 
 # IDE

@@ -27,7 +27,7 @@ class KimiWebCollector(WebCollector):
     COMPOSER = "div.chat-input-editor"
     SEGMENT = "div.segment-content"
 
-    def _run(self, page: Page, prompt: str, deep_mode: bool) -> tuple[str, list[tuple[str, str]]]:
+    def _run(self, page: Page, prompt: str, deep_mode: bool, web_search: bool = True) -> tuple[str, list[tuple[str, str]]]:
         # 从首页新会话发起
         page.goto(self.home_url, wait_until="domcontentloaded", timeout=60_000)
         page.wait_for_timeout(3_000)
