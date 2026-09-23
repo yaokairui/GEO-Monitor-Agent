@@ -5,6 +5,8 @@
 2. classify_platform(url) 得平台名，assess_source_quality(平台名) 得新质量（高/中/低）；
 3. 与当前「信源质量」不同则只更新该字段；无链接的记录跳过。
 
+字段名/表 ID 来自 core.schema 契约（自动读取系统配置表覆盖）。
+
 用法：
     .venv/bin/python scripts/backfill_quality.py
 """
@@ -22,9 +24,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from config.settings import get_settings
 from core.evaluator import assess_source_quality, classify_platform
 from core.feishu_client import FeishuAPIError, FeishuBitableClient
+from core.preflight import load_config_overrides, PreflightError
+from core.schema import TableSchema, apply_config_overrides
 
-LINK_FIELD = "信源链接"
-QUALITY_FIELD = "信源质量"
 UPDATE_INTERVAL_SECONDS = 0.1  # 飞书 API 频控保护
 
 
@@ -51,7 +53,16 @@ def main() -> int:
         settings.feishu_app_token,
         max_retry=settings.feishu_max_retry,
     )
-    table_id = settings.feishu_source_table_id
+    schema = TableSchema()
+    try:
+        overrides = load_config_overrides(client, schema)
+        if overrides:
+            apply_config_overrides(schema, overrides)
+    except PreflightError as exc:
+        print(f"读取系统配置表失败: {exc}", file=sys.stderr)
+        return 1
+    sf = schema.source
+    table_id = schema.table_source or settings.feishu_source_table_id
 
     records = list(client.list_records(table_id))
     total = len(records)
@@ -65,7 +76,7 @@ def main() -> int:
     for item in records:
         record_id = item.get("record_id", "?")
         fields = item.get("fields") or {}
-        url = extract_link(fields.get(LINK_FIELD))
+        url = extract_link(fields.get(sf.url))
         if not url:
             no_link += 1
             continue
@@ -78,13 +89,13 @@ def main() -> int:
             continue
 
         distribution[new_quality] += 1
-        current_quality = fields.get(QUALITY_FIELD)
+        current_quality = fields.get(sf.quality)
         if current_quality == new_quality:
             unchanged += 1
             continue
 
         try:
-            client.update_record(table_id, record_id, {QUALITY_FIELD: new_quality})
+            client.update_record(table_id, record_id, {sf.quality: new_quality})
             updated += 1
             time.sleep(UPDATE_INTERVAL_SECONDS)
         except FeishuAPIError as exc:

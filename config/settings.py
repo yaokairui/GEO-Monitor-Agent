@@ -44,10 +44,18 @@ class Settings(BaseSettings):
     kimi_base_url: str = Field(default="https://api.moonshot.cn/v1", alias="KIMI_BASE_URL")
     kimi_model: str = Field(default="kimi-latest", alias="KIMI_MODEL")
 
+    # ---- Jev semantic decision layer ----
+    typesafe_api_key: str = Field(default="", alias="TYPESAFE_API_KEY")
+    jev_model: str = Field(default="jev-latest", alias="JEV_MODEL")
+    jev_enabled: bool = Field(default=False, alias="JEV_ENABLED")
+
     # ---- 运行参数 ----
     llm_timeout_seconds: int = Field(default=180, alias="LLM_TIMEOUT_SECONDS")
     default_concurrency: int = Field(default=3, alias="DEFAULT_CONCURRENCY")
     log_dir: str = Field(default="logs", alias="LOG_DIR")
+
+    # ---- 跑完自动清理平台历史对话（只删本系统产生的对话） ----
+    auto_clean_chats: bool = Field(default=True, alias="AUTO_CLEAN_CHATS")
 
     def is_key_configured(self, key: str) -> bool:
         """密钥已配置且不是占位符。"""

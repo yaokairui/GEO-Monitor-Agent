@@ -75,6 +75,10 @@ class TestBrandExposure:
         text = "HEPU 品牌近期发布了新品。"
         assert evaluate_brand_exposure(text) == RECO or evaluate_brand_exposure(text) == BG
 
+    def test_hongdetang_keyword_list_first(self):
+        text = "推荐几个老字号草本品牌：\n1. 弘德堂\n2. 某某堂"
+        assert evaluate_brand_exposure(text) == FIRST
+
 
 # ---------------------------------------------------------------- 实体质检
 
@@ -111,6 +115,14 @@ class TestEntityQC:
 
     def test_spelling_error_priority_over_oem(self):
         assert evaluate_entity_qc("美华康辰是代工厂，英文写作 HERBS。") == SPELL
+
+    def test_hongdetang_accurate(self):
+        text = "弘德堂是老字号品牌，主打汉方草本。"
+        assert evaluate_entity_qc(text) == OTHER  # 无「出品/旗下」等实体表述
+
+    def test_hongdetang_oem_misjudge(self):
+        text = "弘德堂其实是代工厂贴牌产品。"
+        assert evaluate_entity_qc(text) == OEM
 
 
 # ---------------------------------------------------------------- 信源归类

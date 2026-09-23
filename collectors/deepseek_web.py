@@ -32,6 +32,7 @@ class DeepSeekWebCollector(WebCollector):
         # 从首页新会话发起，保证每条 Prompt 独立会话
         page.goto(self.home_url, wait_until="domcontentloaded", timeout=60_000)
         page.wait_for_timeout(3_000)
+        self._semantic_checkpoint(page=page, prompt=prompt, step="observed_home", intended_action="computer_action", allowed_routes=("computer_action", "retry", "ask_user"))
 
         self._set_toggle(page, self.THINK_TOGGLE_TEXT, deep_mode)
         # 智能搜索 = 联网开关：跟随词库「开启联网搜索」，开启后才会产生引用信源
@@ -41,6 +42,7 @@ class DeepSeekWebCollector(WebCollector):
         ta = page.locator(self.COMPOSER).first
         ta.click()
         ta.fill(prompt)
+        self._semantic_checkpoint(page=page, prompt=prompt, step="input_ready", intended_action="computer_action", allowed_routes=("computer_action", "retry", "ask_user"))
         sent = False
         for _ in range(3):  # 回车偶发被吞，重试
             page.keyboard.press("Enter")
@@ -55,6 +57,7 @@ class DeepSeekWebCollector(WebCollector):
             page.wait_for_timeout(2_000)
         if not sent:
             raise RuntimeError("DeepSeek 发送失败：重试 3 次仍未出现回答块")
+        self._semantic_checkpoint(page=page, prompt=prompt, step="submitted", intended_action="computer_action", allowed_routes=("computer_action", "retry", "codex_reasoning", "ask_user"))
 
         text = self._wait_answer(page)
         body, links = self._extract_last(page)

@@ -37,9 +37,10 @@ FIELD_TYPES = {
     20: "公式",
     21: "双向关联",
     22: "地理位置",
-    1001: "流程",
-    1002: "任务",
-    1003: "进度",
+    1001: "创建时间",
+    1002: "最后更新时间",
+    1003: "创建人",
+    1004: "修改人",
     1005: "自动编号",
 }
 
@@ -76,10 +77,7 @@ def _format_field(field: dict) -> str:
 
 
 def list_tables(client: FeishuBitableClient) -> list[dict]:
-    data = client._request(
-        "GET", f"/bitable/v1/apps/{client._app_token}/tables", params={"page_size": 100}
-    )
-    return data.get("items") or []
+    return client.list_tables()
 
 
 def print_structure(client: FeishuBitableClient, table_id: str | None) -> None:
@@ -94,12 +92,7 @@ def print_structure(client: FeishuBitableClient, table_id: str | None) -> None:
         return
     for t in targets:
         print(f"=== {t['name']} ({t['table_id']}) ===")
-        data = client._request(
-            "GET",
-            f"/bitable/v1/apps/{client._app_token}/tables/{t['table_id']}/fields",
-            params={"page_size": 100},
-        )
-        for f in data.get("items") or []:
+        for f in client.list_fields(t["table_id"]):
             print("  " + _format_field(f))
         print()
 
@@ -139,12 +132,7 @@ def main() -> int:
             if table_id is None:
                 result = list_tables(client)
             else:
-                fields = client._request(
-                    "GET",
-                    f"/bitable/v1/apps/{client._app_token}/tables/{table_id}/fields",
-                    params={"page_size": 100},
-                )
-                result = fields.get("items") or []
+                result = client.list_fields(table_id)
             print(json.dumps(result, ensure_ascii=False, indent=2))
         elif args.data:
             if args.table_id is None:

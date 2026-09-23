@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from abc import abstractmethod
 from pathlib import Path
@@ -19,6 +20,8 @@ from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
 
 from collectors.base import BaseCollector, CollectResult
 from config.settings import PROJECT_ROOT
+from core.computer_use_guard import ActionRisk, evaluate_step
+from core.jev import JevClientError, build_questions, jev_evaluate
 
 from scripts.browser import CDP_URL
 
@@ -39,9 +42,20 @@ class WebCollector(BaseCollector):
     # 子类覆盖：登录辅助的平台标识（与 scripts/browser.py PLATFORM_URLS 一致）
     profile_key: str = "web"
 
+    # 同平台同一时刻只允许一个标签页在对话：多个线程并发往同一平台发问时，
+    # 回答块计数（before/after）与「最后一个回答节点」的定位会互相串扰，
+    # 把别人的回答当成自己的，导致错采/漏采。锁按子类各持一把（实例属性不共享）。
+    _platform_locks: dict[type, threading.Lock] = {}
+    _locks_guard = threading.Lock()
+
     def __init__(self, headless: bool = True):
         super().__init__(api_key="", model=f"web:{self.profile_key}")
         self.headless = headless  # CDP 模式下无实际作用，保留兼容
+        with WebCollector._locks_guard:
+            cls = type(self)
+            if cls not in WebCollector._platform_locks:
+                WebCollector._platform_locks[cls] = threading.Lock()
+            self._platform_lock = WebCollector._platform_locks[cls]
 
     @property
     def available(self) -> bool:
@@ -61,7 +75,16 @@ class WebCollector(BaseCollector):
             context = browser.contexts[0]
             page = context.new_page()
             try:
-                answer, links = self._run(page, prompt, deep_mode, web_search)
+                with self._platform_lock:
+                    answer, links = self._run(page, prompt, deep_mode, web_search)
+                    self._semantic_checkpoint(
+                        page=page,
+                        prompt=prompt,
+                        step="after_platform_action",
+                        intended_action="finish",
+                        deterministic_complete=bool(answer),
+                        allowed_routes=("finish", "retry", "codex_reasoning", "ask_user"),
+                    )
             finally:
                 page.close()
         # 页面 DOM 里的引用 <a> 不一定出现在正文文本中，转成 Markdown 链接
@@ -74,6 +97,7 @@ class WebCollector(BaseCollector):
             model=self.model,
             answer=answer,
             deep_mode=deep_mode,
+            conversation_url=page.url,
         )
 
     @abstractmethod
@@ -86,6 +110,44 @@ class WebCollector(BaseCollector):
         raise NotImplementedError
 
     # ------------------------------------------------------------ 公共工具
+
+    @staticmethod
+    def _semantic_checkpoint(
+        *, page: Page, prompt: str, step: str, intended_action: str,
+        allowed_routes: tuple[str, ...], deterministic_complete: bool = False
+    ) -> None:
+        """Run an optional structured Jev gate without exposing page internals.
+
+        The default is disabled, so existing collectors retain their behavior.
+        When enabled, Jev failures stop the action rather than bypassing safety.
+        Platform-specific selectors remain inside each collector.
+        """
+        try:
+            visible_text = (page.locator("body").inner_text(timeout=1_000) or "")[:1_000]
+        except Exception:
+            visible_text = ""
+        state = {
+            "task": prompt,
+            "platform": page.url.split("/", 3)[2] if "://" in page.url else "",
+            "current_page": page.url.split("?", 1)[0],
+            "visible_ui": visible_text,
+            "previous_action": intended_action,
+            "workflow_state": {"step": step},
+            "allowed_routes": list(allowed_routes),
+        }
+        results = jev_evaluate(state, build_questions(allowed_routes))
+        if not results:
+            return
+        decision = evaluate_step(
+            state=state,
+            intended_action=intended_action,
+            risk=ActionRisk.NORMAL,
+            jev_results=results,
+            deterministic_complete=deterministic_complete,
+            allowed_routes=set(allowed_routes),
+        )
+        if not decision.allowed:
+            raise JevClientError(f"Computer Use checkpoint denied: {decision.route}/{decision.reason}")
 
     @staticmethod
     def open_home(page: Page, url: str, wait_text: str = "") -> None:

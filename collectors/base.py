@@ -15,6 +15,7 @@ class CollectResult:
     answer: str         # AI 原始回答文本
     deep_mode: bool     # 是否启用深度思考
     web_search: bool = False  # 是否启用联网搜索（决定是否产生引用信源）
+    conversation_url: str = ""  # 网页采集模式下的会话地址（用于跑完自动清理对话）
 
 
 class BaseCollector(ABC):

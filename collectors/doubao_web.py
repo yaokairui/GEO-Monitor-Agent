@@ -34,11 +34,13 @@ class DoubaoWebCollector(WebCollector):
         if "doubao.com" not in page.url or page.url.rstrip("/").split("/")[-1].isdigit():
             page.goto(self.home_url, wait_until="domcontentloaded", timeout=60_000)
             page.wait_for_timeout(3_000)
+        self._semantic_checkpoint(page=page, prompt=prompt, step="observed_home", intended_action="computer_action", allowed_routes=("computer_action", "retry", "ask_user"))
         before_count = page.locator(self.MESSAGE).count()
         composer = page.locator(self.COMPOSER).first
         composer.click()
         # tiptap 富文本：直接键入，避免 innerHTML 注入
         composer.type(prompt, delay=15)
+        self._semantic_checkpoint(page=page, prompt=prompt, step="input_ready", intended_action="computer_action", allowed_routes=("computer_action", "retry", "ask_user"))
         page.wait_for_timeout(500)
         # 回车偶发被输入法/焦点吞掉：校验输入框已清空（发送成功后 tiptap 会清空），
         # 否则再按一次，最多 3 次
@@ -59,6 +61,7 @@ class DoubaoWebCollector(WebCollector):
             page.wait_for_timeout(2_000)
         else:
             raise RuntimeError("豆包发送失败：重试 3 次仍未检测到新消息块")
+        self._semantic_checkpoint(page=page, prompt=prompt, step="submitted", intended_action="computer_action", allowed_routes=("computer_action", "retry", "codex_reasoning", "ask_user"))
 
         # 等最后一个 AI 回答稳定
         last_text = self._wait_last_answer(page)

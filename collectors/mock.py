@@ -43,11 +43,12 @@ _TEMPLATES = [
 class MockCollector(BaseCollector):
     platform = "Mock"
 
-    def collect(self, prompt: str, deep_mode: bool = False) -> CollectResult:
+    def collect(self, prompt: str, deep_mode: bool = False, web_search: bool = False) -> CollectResult:
         idx = int(hashlib.md5(prompt.encode("utf-8")).hexdigest(), 16) % len(_TEMPLATES)
         return CollectResult(
             platform=self.platform,
             model="mock-v1",
             answer=_TEMPLATES[idx],
             deep_mode=deep_mode,
+            web_search=web_search,
         )

@@ -43,7 +43,7 @@ class SourceQuality(str, Enum):
 # ---------------------------------------------------------------- 品牌关键词
 
 # 品牌词命中任一即可（英文部分忽略大小写）
-_BRAND_RE = re.compile(r"(美华康辰|mediste|赫璞|hepu)", re.IGNORECASE)
+_BRAND_RE = re.compile(r"(美华康辰|mediste|赫璞|hepu|弘德堂)", re.IGNORECASE)
 
 # 错误英文拼写：HERBS / HERPU / HERBES 等（按词边界匹配，避免误伤普通词）
 _SPELL_ERR_RE = re.compile(r"\b(HERBS|HERPU|HERBES|HEPUS)\b", re.IGNORECASE)

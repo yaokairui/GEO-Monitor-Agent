@@ -23,12 +23,19 @@ import requests
 
 from config.settings import get_settings
 from core.feishu_client import FeishuBitableClient, FeishuAPIError
+from core.preflight import load_config_overrides, PreflightError
+from core.schema import TableSchema
+from core.base_v2_migration import extract_relation_ids
 
 ECHARTS_CDN = "https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"
 DEFAULT_OUTPUT = PROJECT_ROOT / "reports" / "dashboard.html"
 
 # 品牌露出判定为正向露出的选项
 EXPOSURE_POSITIVE = {"首位推荐", "包含推荐"}
+# 品牌露出四档在堆叠图中的展示顺序与配色（自上而下为优）
+EXPOSURE_LEVELS = ["首位推荐", "包含推荐", "仅背景提及", "未提及"]
+EXPOSURE_COLORS = {"首位推荐": "#23b26d", "包含推荐": "#5b8ff9",
+                   "仅背景提及": "#f6bd16", "未提及": "#ccd3dd"}
 # AI 平台固定展示顺序，未知平台按字母序排在后面
 PLATFORM_ORDER = ["DeepSeek", "豆包", "Kimi", "元宝", "千问", "文心一言"]
 
@@ -40,34 +47,39 @@ def _ms_to_date(ms: int | float) -> str:
     return datetime.fromtimestamp(int(ms) / 1000).strftime("%Y-%m-%d")
 
 
-def fetch_evals(client: FeishuBitableClient, table_id: str) -> list[dict]:
+def fetch_evals(client: FeishuBitableClient, table_id: str, f) -> list[dict]:
     """拉取评估记录表，产出 [{record_id, date, platform, score, exposure}]。"""
     evals: list[dict] = []
     for item in client.list_records(table_id):
         fields = item.get("fields") or {}
-        ms = fields.get("评估时间")
-        score = fields.get("评估得分")
+        ms = fields.get(f.time)
+        # 数字字段读回可能是 int/float 或纯数字字符串（如 "1"），统一转 float
+        raw_score = fields.get(f.score)
+        try:
+            score = float(raw_score) if raw_score is not None else None
+        except (TypeError, ValueError):
+            score = None
         evals.append(
             {
                 "record_id": item.get("record_id"),
                 "date": _ms_to_date(ms) if isinstance(ms, (int, float)) else None,
-                "platform": fields.get("测试平台") or None,
-                "score": score if isinstance(score, (int, float)) else None,
-                "exposure": fields.get("品牌露出状态") or None,
+                "platform": fields.get(f.platform) or None,
+                "score": score,
+                "exposure": fields.get(f.exposure) or None,
             }
         )
     return evals
 
 
 def fetch_sources(
-    client: FeishuBitableClient, table_id: str, eval_date_by_id: dict[str, str]
+    client: FeishuBitableClient, table_id: str, eval_date_by_id: dict[str, str], sf
 ) -> list[dict]:
     """拉取信源明细表，按「来源评估」第一条可解析的关联记录挂日期。"""
     sources: list[dict] = []
     for item in client.list_records(table_id):
         fields = item.get("fields") or {}
         date = None
-        link = fields.get("来源评估")
+        link = fields.get(sf.link_eval)
         if isinstance(link, list):
             for entry in link:
                 ids = entry.get("record_ids") or [] if isinstance(entry, dict) else []
@@ -77,12 +89,12 @@ def fetch_sources(
                 if resolved:
                     date = resolved
                     break
-        quality = fields.get("信源质量")
+        quality = fields.get(sf.quality)
         sources.append(
             {
                 "date": date,
-                "ai_platform": fields.get("抓取AI平台") or None,
-                "platform": fields.get("信源平台名称") or None,
+                "ai_platform": fields.get(sf.ai_platform) or None,
+                "platform": fields.get(sf.platform) or None,
                 "quality": quality if isinstance(quality, str) else None,
             }
         )
@@ -109,6 +121,73 @@ def build_dataset(evals: list[dict], sources: list[dict]) -> dict:
     platforms = {e["platform"] for e in evals if e["platform"]} | {
         s["ai_platform"] for s in sources if s["ai_platform"]
     }
+
+
+V2_TABLE_NAMES = ("企业知识库", "用户问题库", "AI GEO监测库", "AI GEO监测信源明细")
+V2_KEYWORDS = {"赫璞HEPU": ("赫璞", "hepu"), "美华康辰": ("美华康辰", "mediste"), "弘德堂": ("弘德堂",)}
+
+
+def build_v2_dataset(entities: list[dict], questions: list[dict], monitors: list[dict], sources: list[dict]) -> dict:
+    """Build a V2-only dataset; legacy records are never accepted by this function."""
+    entity_by_id = {r.get("record_id"): (r.get("fields") or {}).get("标准名称") for r in entities}
+    question_by_id = {}
+    for r in questions:
+        f = r.get("fields") or {}; qid = r.get("record_id")
+        entity_ids = extract_relation_ids(f.get("企业"))
+        question_by_id[qid] = {"record_id": qid, "question": f.get("用户问题") or "", "entity": next((entity_by_id.get(x) for x in entity_ids), f.get("品牌标识") or "")}
+    monitor_rows = []
+    for r in monitors:
+        f = r.get("fields") or {}; qids = extract_relation_ids(f.get("用户问题")); eid = next((entity_by_id.get(x) for x in extract_relation_ids(f.get("企业"))), "")
+        q = question_by_id.get(next(iter(qids), ""), {})
+        raw_time = f.get("监测时间"); date = _ms_to_date(raw_time) if isinstance(raw_time, (int, float)) else None
+        monitor_rows.append({"record_id": r.get("record_id"), "date": date, "platform": f.get("AI平台"), "score": f.get("评估得分"), "exposure": f.get("品牌露出状态"), "entity_qc": f.get("实体认知质检"), "answer": f.get("AI回答内容") or "", "question": q.get("question", ""), "entity": eid, "question_id": next(iter(qids), "")})
+    monitor_ids = {r["record_id"] for r in monitor_rows}
+    source_rows = []
+    for r in sources:
+        f = r.get("fields") or {}; mids = extract_relation_ids(f.get("AI GEO监测")); mid = next(iter(mids & monitor_ids), "")
+        source_rows.append({"record_id": r.get("record_id"), "monitor_id": mid, "ai_platform": f.get("抓取AI平台"), "platform": f.get("信源平台名称"), "quality": f.get("信源质量")})
+    for row in monitor_rows:
+        row["source_count"] = sum(1 for s in source_rows if s["monitor_id"] == row["record_id"])
+        keys = V2_KEYWORDS.get(row["entity"], ())
+        row["spontaneous"] = bool(keys) and not any(k.lower() in row["question"].lower() for k in keys) and any(k.lower() in str(row.get("answer", "")).lower() for k in keys)
+    return {"mode": "v2", "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "entities": entities, "questions": list(question_by_id.values()), "monitors": monitor_rows, "sources": source_rows, "evals": monitor_rows, "date_min": min((x["date"] for x in monitor_rows if x["date"]), default=None), "date_max": max((x["date"] for x in monitor_rows if x["date"]), default=None), "ai_platforms": sorted({x["platform"] for x in monitor_rows if x["platform"]})}
+
+
+def v2_metrics(dataset: dict) -> dict:
+    monitors = dataset.get("monitors", []); sources = dataset.get("sources", [])
+    by_entity = {}
+    for entity in {q.get("entity") for q in dataset.get("questions", []) if q.get("entity")}:
+        rows = [m for m in monitors if m.get("entity") == entity]; by_entity[entity] = {"monitors": len(rows), "spontaneous": sum(bool(m.get("spontaneous")) for m in rows), "positive": sum(m.get("exposure") in EXPOSURE_POSITIVE for m in rows), "first": sum(m.get("exposure") == "首位推荐" for m in rows), "unmentioned": sum(m.get("exposure") == "未提及" for m in rows), "entity_anomaly": sum(m.get("entity_qc") not in (None, "准确识别为出品/子品牌", "其他") for m in rows)}
+    positive = sum(m.get("exposure") in EXPOSURE_POSITIVE for m in monitors)
+    no_brand = [m for m in monitors if not any(k.lower() in m.get("question", "").lower() for k in V2_KEYWORDS.get(m.get("entity"), ()))]
+    spontaneous = sum(bool(m.get("spontaneous")) for m in no_brand)
+    return {"monitor_total": len(monitors), "spontaneous_rate": spontaneous / len(no_brand) if no_brand else 0, "positive_rate": positive / len(monitors) if monitors else 0, "first_rate": sum(m.get("exposure") == "首位推荐" for m in monitors) / len(monitors) if monitors else 0, "unmentioned_rate": sum(m.get("exposure") == "未提及" for m in monitors) / len(monitors) if monitors else 0, "entity_anomaly_rate": sum(m.get("entity_qc") not in (None, "准确识别为出品/子品牌", "其他") for m in monitors) / len(monitors) if monitors else 0, "source_total": len(sources), "by_entity": by_entity, "empty_state": not monitors and not sources, "unbranded_monitor_count": len(no_brand), "matrix": _v2_platform_matrix(monitors), "opportunities": _v2_opportunities(monitors), "entity_risk": Counter((m.get("entity_qc") or "其他") for m in monitors)}
+
+
+def _v2_platform_matrix(monitors: list[dict]) -> dict:
+    matrix = {}
+    for m in monitors:
+        key = (m.get("entity") or "未知", m.get("platform") or "未知")
+        row = matrix.setdefault(key, {"monitor_count": 0, "spontaneous": 0, "positive": 0, "unmentioned": 0})
+        row["monitor_count"] += 1; row["spontaneous"] += int(bool(m.get("spontaneous"))); row["positive"] += int(m.get("exposure") in EXPOSURE_POSITIVE); row["unmentioned"] += int(m.get("exposure") == "未提及")
+    return {f"{e}×{p}": v for (e, p), v in matrix.items()}
+
+
+def _v2_opportunities(monitors: list[dict]) -> dict:
+    rows = [{"question": m.get("question", ""), "entity": m.get("entity", ""), "platform": m.get("platform", ""), "exposure": m.get("exposure", "")} for m in monitors]
+    rank = {"首位推荐": 0, "包含推荐": 1, "仅背景提及": 2, "未提及": 3}
+    return {"exposed": sorted(rows, key=lambda x: rank.get(x["exposure"], 9))[:10], "missing": [x for x in rows if x["exposure"] == "未提及"][:10]}
+
+
+def render_v2_html(dataset: dict) -> str:
+    metrics = dataset.get("v2_metrics") or v2_metrics(dataset); empty = dataset.get("empty_message", "")
+    def pct(v): return f"{v * 100:.1f}%"
+    kpis = [("监测总次数", metrics["monitor_total"]), ("自然发现率", pct(metrics["spontaneous_rate"])), ("正向露出率", pct(metrics["positive_rate"])), ("首位推荐率", pct(metrics["first_rate"])), ("未提及率", pct(metrics["unmentioned_rate"])), ("实体认知异常率", pct(metrics["entity_anomaly_rate"])), ("信源总数", len(dataset["sources"]))]
+    cards = "".join(f"<article><h3>{e}</h3><p>监测数 {v['monitors']} · 自然发现率 {pct(v['spontaneous']/v['monitors']) if v['monitors'] else '0.0%'} · 正向露出率 {pct(v['positive']/v['monitors']) if v['monitors'] else '0.0%'} · 首位推荐率 {pct(v['first']/v['monitors']) if v['monitors'] else '0.0%'} · 未提及率 {pct(v['unmentioned']/v['monitors']) if v['monitors'] else '0.0%'} · 实体异常率 {pct(v['entity_anomaly']/v['monitors']) if v['monitors'] else '0.0%'}</p></article>" for e,v in metrics["by_entity"].items())
+    def table(rows): return "<table><tr><th>用户问题</th><th>目标实体</th><th>AI平台</th><th>露出状态</th></tr>" + "".join(f"<tr><td>{r['question']}</td><td>{r['entity']}</td><td>{r['platform']}</td><td>{r['exposure']}</td></tr>" for r in rows) + "</table>"
+    matrix = "".join(f"<li>{k}: 监测数 {v['monitor_count']} / 自然发现 {v['spontaneous']} / 正向 {v['positive']} / 未提及 {v['unmentioned']}</li>" for k,v in metrics["matrix"].items()) or "<li>暂无矩阵数据</li>"
+    risk = "".join(f"<li>{k}: {v}</li>" for k,v in metrics["entity_risk"].items()) or "<li>暂无实体风险</li>"
+    return f"<!doctype html><html lang='zh-CN'><meta charset='utf-8'><title>V2 GEO Dashboard</title><style>body{{font-family:system-ui;margin:32px;background:#f5f7fb}}section,article{{background:white;padding:18px;margin:12px 0;border-radius:10px}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}}table{{width:100%;border-collapse:collapse}}td,th{{padding:8px;border-bottom:1px solid #eee;text-align:left}}</style><h1>V2 GEO 看板</h1><p id='empty'>{empty}</p><section id='kpi'><h2>核心 KPI</h2><div class='grid'>{''.join(f'<article><b>{k}</b><div>{v}</div></article>' for k,v in kpis)}</div></section><section id='entities'><h2>品牌 / 企业总览</h2>{cards or '<p>暂无监测数据</p>'}</section><section id='matrix'><h2>企业 × AI平台</h2><ul>{matrix}</ul></section><section id='opportunities'><h2>GEO机会问题</h2><h3>最容易获得目标实体露出</h3>{table(metrics['opportunities']['exposed'])}<h3>目标实体未出现</h3>{table(metrics['opportunities']['missing'])}</section><section id='risk'><h2>实体认知风险</h2><ul>{risk}</ul></section></html>"
     ordered = [p for p in PLATFORM_ORDER if p in platforms] + sorted(
         platforms - set(PLATFORM_ORDER)
     )
@@ -176,6 +255,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .pie-chart { width: 100%; height: 240px; }
   .pie-empty { height: 240px; display: flex; align-items: center; justify-content: center;
                color: #a0a8b4; font-size: 13px; }
+  .kpi-grid { display: flex; flex-wrap: wrap; gap: 14px; }
+  .kpi-cell { flex: 1 1 180px; border: 1px solid #e5e9f0; border-radius: 8px;
+              padding: 12px 16px; }
+  .kpi-cell .kpi-label { font-size: 12px; color: #889; }
+  .kpi-cell .kpi-value { font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .kpi-cell .kpi-sub { font-size: 11px; color: #a0a8b4; margin-top: 2px; }
+  #chart-exposure { width: 100%; height: 380px; }
   #chart-trend { width: 100%; height: 420px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { border-bottom: 1px solid #edf0f5; padding: 8px 10px; text-align: right; }
@@ -199,6 +285,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
   <div id="cdn-warning" class="banner"></div>
   <div id="empty-banner" class="banner">当前筛选范围内暂无数据，请调整日期范围。</div>
+
+  <section class="card">
+    <h2>核心指标</h2>
+    <div id="kpi-grid" class="kpi-grid"></div>
+  </section>
+
+  <section class="card">
+    <h2>品牌露出趋势（按状态堆叠，越靠上的颜色越优）</h2>
+    <div id="chart-exposure"></div>
+  </section>
 
   <section class="card">
     <h2>信源平台分布（按 AI 平台）</h2>
@@ -232,6 +328,9 @@ __ECHARTS__
 "use strict";
 var DATA = JSON.parse(document.getElementById("dashboard-data").textContent);
 var EXPOSURE_POSITIVE = ["首位推荐", "包含推荐"];
+var EXPOSURE_LEVELS = ["首位推荐", "包含推荐", "仅背景提及", "未提及"];
+var EXPOSURE_COLORS = { "首位推荐": "#23b26d", "包含推荐": "#5b8ff9",
+                        "仅背景提及": "#f6bd16", "未提及": "#ccd3dd" };
 var charts = [];
 
 function showBanner(el, text) {
@@ -281,8 +380,6 @@ function mergeSlices(counter) {
 function renderPies(start, end, full) {
   var grid = document.getElementById("pie-grid");
   grid.innerHTML = "";
-  charts.forEach(function (c) { c.dispose(); });
-  charts = [];
 
   var evals = DATA.evals.filter(function (e) { return evalVisible(e, start, end, full); });
   var sources = DATA.sources.filter(function (s) { return sourceVisible(s, start, end, full); });
@@ -350,6 +447,95 @@ function renderPies(start, end, full) {
     });
     charts.push(chart);
   });
+}
+
+function renderExposure(start, end, full) {
+  var el = document.getElementById("chart-exposure");
+  var evals = DATA.evals.filter(function (e) { return evalVisible(e, start, end, full); });
+  var stat = {};
+  eachDate(start, end, function (d) {
+    stat[d] = { "首位推荐": 0, "包含推荐": 0, "仅背景提及": 0, "未提及": 0, total: 0 };
+  });
+  evals.forEach(function (e) {
+    if (!stat[e.date] || !e.exposure) return;
+    if (!(e.exposure in stat[e.date])) return;
+    stat[e.date][e.exposure] += 1;
+    stat[e.date].total += 1;
+  });
+  var dates = Object.keys(stat).sort();
+  var series = EXPOSURE_LEVELS.map(function (lv) {
+    return {
+      name: lv, type: "bar", stack: "exposure", barMaxWidth: 42,
+      itemStyle: { color: EXPOSURE_COLORS[lv] },
+      data: dates.map(function (d) { return stat[d][lv]; })
+    };
+  });
+  var rate = dates.map(function (d) {
+    var st = stat[d];
+    var pos = st["首位推荐"] + st["包含推荐"];
+    return st.total ? +(pos / st.total * 100).toFixed(1) : null;
+  });
+  series.push({
+    name: "正向露出率%", type: "line", data: rate, connectNulls: true,
+    itemStyle: { color: "#e8684a" }, lineStyle: { width: 2.5 },
+    label: { show: true, position: "top", formatter: "{c}%", fontSize: 10, color: "#e8684a" }
+  });
+
+  if (typeof echarts === "undefined") {
+    el.style.height = "60px";
+    el.innerHTML = '<div class="pie-empty">ECharts 未加载，无法渲染露出趋势图</div>';
+    return;
+  }
+  var chart = echarts.init(el);
+  chart.setOption({
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
+    legend: { top: 0 },
+    grid: { left: 48, right: 60, top: 40, bottom: 32 },
+    xAxis: { type: "category", data: dates },
+    yAxis: { type: "value", name: "评估次数", minInterval: 1 },
+    series: series
+  }, true);
+  charts.push(chart);
+}
+
+function renderKpi(start, end, full) {
+  var evals = DATA.evals.filter(function (e) { return evalVisible(e, start, end, full); });
+  var sources = DATA.sources.filter(function (s) { return sourceVisible(s, start, end, full); });
+  var total = evals.length;
+  var first = 0, included = 0, bg = 0, none = 0, scoreSum = 0, scoreN = 0;
+  var platMap = {};
+  evals.forEach(function (e) {
+    if (e.exposure === "首位推荐") first += 1;
+    else if (e.exposure === "包含推荐") included += 1;
+    else if (e.exposure === "仅背景提及") bg += 1;
+    else if (e.exposure === "未提及") none += 1;
+    if (e.score != null) { scoreSum += e.score; scoreN += 1; }
+  });
+  sources.forEach(function (s) {
+    if (!s.ai_platform) return;
+    platMap[s.ai_platform] = (platMap[s.ai_platform] || 0) + 1;
+  });
+  var exposureRate = total ? +((first + included) / total * 100).toFixed(1) : null;
+  var avgScore = scoreN ? +(scoreSum / scoreN).toFixed(2) : null;
+  var high = sources.filter(function (s) { return s.quality === "高"; }).length;
+  var topPlat = "—", topN = 0;
+  for (var p in platMap) { if (platMap[p] > topN) { topPlat = p; topN = platMap[p]; } }
+
+  var cells = [
+    ["评估总数", total, "范围内全部评估记录"],
+    ["正向露出率", exposureRate == null ? "—" : exposureRate + "%", "首位推荐 + 包含推荐"],
+    ["平均得分", avgScore == null ? "—" : avgScore + "★", "1~5 星（未提及=1）"],
+    ["首位推荐", total ? first : 0, "推荐清单第 1 位次数"],
+    ["未提及", total ? none : 0, "AI 完全没提品牌"],
+    ["高质量信源", high, "信源质量=高（官网/知乎等）"],
+    ["信源最多平台", topPlat, "AI 最常引用的内容平台"]
+  ];
+  var grid = document.getElementById("kpi-grid");
+  grid.innerHTML = cells.map(function (c) {
+    return '<div class="kpi-cell"><div class="kpi-label">' + c[0] +
+           '</div><div class="kpi-value">' + c[1] +
+           '</div><div class="kpi-sub">' + c[2] + "</div></div>";
+  }).join("");
 }
 
 function renderTrend(start, end, full) {
@@ -466,6 +652,11 @@ function render() {
                 DATA.sources.some(function (s) { return sourceVisible(s, start, end, full); });
   if (!hasData) { emptyBanner.style.display = "block"; }
 
+  charts.forEach(function (c) { c.dispose(); });
+  charts = [];
+
+  renderKpi(start, end, full);
+  renderExposure(start, end, full);
   renderPies(start, end, full);
   renderTrend(start, end, full);
   renderTable(start, end, full);
@@ -537,7 +728,8 @@ DATA_BLOCK_RE = re.compile(
     r'<script id="dashboard-data" type="application/json">(.*?)</script>', re.S
 )
 REQUIRED_KEYS = ["generated_at", "date_min", "date_max", "ai_platforms", "evals", "sources", "embedded"]
-REQUIRED_CONTAINERS = ["chart-trend", "pie-grid", "detail-table", "start-date", "end-date"]
+REQUIRED_CONTAINERS = ["chart-trend", "chart-exposure", "pie-grid", "detail-table",
+                       "start-date", "end-date"]
 
 
 def self_check(path: Path, expect_evals: int, expect_sources: int) -> list[tuple[str, bool, str]]:
@@ -615,6 +807,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="生成 AI 搜索表现分析数据看板 HTML（只读飞书）")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="输出 HTML 路径")
     parser.add_argument("--days", type=int, default=None, help="只统计最近 N 天（按数据最新日期回溯）")
+    parser.add_argument("--v2", action="store_true", help="只读取 V2 四张业务表")
     args = parser.parse_args()
 
     settings = get_settings()
@@ -624,13 +817,45 @@ def main() -> int:
         settings.feishu_app_token,
         max_retry=settings.feishu_max_retry,
     )
+    if args.v2:
+        tables = {x["name"]: x["table_id"] for x in client.list_tables()}
+        if any(name not in tables for name in V2_TABLE_NAMES):
+            print("V2 表结构不完整", file=sys.stderr); return 1
+        entities = list(client.list_records(tables["企业知识库"]))
+        questions = list(client.list_records(tables["用户问题库"]))
+        monitors = list(client.list_records(tables["AI GEO监测库"]))
+        sources = list(client.list_records(tables["AI GEO监测信源明细"]))
+        dataset = build_v2_dataset(entities, questions, monitors, sources)
+        dataset["v2_metrics"] = v2_metrics(dataset)
+        dataset["empty_message"] = "V2 已就绪，尚无真实监测结果。" if not monitors and not sources else ""
+        html = render_v2_html(dataset)
+        out_path: Path = args.output; out_path.parent.mkdir(parents=True, exist_ok=True); out_path.write_text(html, encoding="utf-8")
+        print(f"V2 看板已生成: questions={len(questions)}, enabled={sum(bool((r.get('fields') or {}).get('启用状态')) for r in questions)}, monitors={len(monitors)}, sources={len(sources)}")
+        if not monitors and not sources: print(dataset["empty_message"])
+        return 0
+
+    # 只读看板也走同一份契约：系统配置表里改了字段名/表 ID，这里自动跟随
+    schema = TableSchema()
+    try:
+        overrides = load_config_overrides(client, schema)
+        if overrides:
+            from core.schema import apply_config_overrides
+            apply_config_overrides(schema, overrides)
+    except PreflightError as exc:
+        print(f"读取系统配置表失败: {exc}", file=sys.stderr)
+        return 1
     try:
         print("正在拉取评估记录表 ...")
-        evals = fetch_evals(client, settings.feishu_record_table_id)
+        evals = fetch_evals(
+            client, schema.table_record or settings.feishu_record_table_id, schema.record
+        )
         print(f"  获取 {len(evals)} 条评估记录")
         print("正在拉取信源明细表 ...")
         eval_date_by_id = {e["record_id"]: e["date"] for e in evals if e["record_id"] and e["date"]}
-        sources = fetch_sources(client, settings.feishu_source_table_id, eval_date_by_id)
+        sources = fetch_sources(
+            client, schema.table_source or settings.feishu_source_table_id,
+            eval_date_by_id, schema.source,
+        )
         print(f"  获取 {len(sources)} 条信源记录")
     except FeishuAPIError as exc:
         print(f"飞书 API 错误: {exc}", file=sys.stderr)

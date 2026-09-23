@@ -32,11 +32,13 @@ class QianwenWebCollector(WebCollector):
         # 从首页新会话发起，保证每条 Prompt 独立会话
         page.goto(self.home_url, wait_until="domcontentloaded", timeout=60_000)
         page.wait_for_timeout(3_000)
+        self._semantic_checkpoint(page=page, prompt=prompt, step="observed_home", intended_action="computer_action", allowed_routes=("computer_action", "retry", "ask_user"))
 
         before = page.locator(self.ANSWER).count()
         comp = page.locator(self.COMPOSER).first
         comp.click()
         comp.type(prompt, delay=15)
+        self._semantic_checkpoint(page=page, prompt=prompt, step="input_ready", intended_action="computer_action", allowed_routes=("computer_action", "retry", "ask_user"))
         page.wait_for_timeout(500)
         sent = False
         for _ in range(3):  # 回车偶发被吞，重试
@@ -52,6 +54,7 @@ class QianwenWebCollector(WebCollector):
             page.wait_for_timeout(2_000)
         if not sent:
             raise RuntimeError("千问发送失败：重试 3 次仍未出现回答块")
+        self._semantic_checkpoint(page=page, prompt=prompt, step="submitted", intended_action="computer_action", allowed_routes=("computer_action", "retry", "codex_reasoning", "ask_user"))
 
         text = self._wait_answer(page)
         body, links = self._extract_last(page)

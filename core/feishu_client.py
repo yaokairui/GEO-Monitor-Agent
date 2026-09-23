@@ -131,11 +131,15 @@ class FeishuBitableClient:
 
     # ------------------------------------------------------------ 多维表格读写
 
+    @staticmethod
+    def person_field(ids: list[str]) -> list[dict[str, str]]:
+        return [{"id": person_id} for person_id in ids]
+
     def list_records(self, table_id: str, page_size: int = 100) -> Iterator[dict]:
         """分页拉取数据表全部记录，逐条产出 {record_id, fields}。"""
         page_token: Optional[str] = None
         while True:
-            params: dict[str, Any] = {"page_size": min(page_size, 500)}
+            params: dict[str, Any] = {"page_size": min(page_size, 500), "user_id_type": "open_id"}
             if page_token:
                 params["page_token"] = page_token
             data = self._request(
@@ -154,7 +158,7 @@ class FeishuBitableClient:
         data = self._request(
             "POST",
             f"/bitable/v1/apps/{self._app_token}/tables/{table_id}/records",
-            payload={"fields": fields},
+            payload={"fields": fields}, params={"user_id_type": "open_id"},
         )
         return data["record"]["record_id"]
 
@@ -169,7 +173,7 @@ class FeishuBitableClient:
             data = self._request(
                 "POST",
                 f"/bitable/v1/apps/{self._app_token}/tables/{table_id}/records/batch_create",
-                payload={"records": [{"fields": f} for f in chunk]},
+                payload={"records": [{"fields": f} for f in chunk]}, params={"user_id_type": "open_id"},
             )
             record_ids.extend(r["record_id"] for r in data.get("records") or [])
         return record_ids
@@ -179,7 +183,7 @@ class FeishuBitableClient:
         self._request(
             "PUT",
             f"/bitable/v1/apps/{self._app_token}/tables/{table_id}/records/{record_id}",
-            payload={"fields": fields},
+            payload={"fields": fields}, params={"user_id_type": "open_id"},
         )
 
     def delete_record(self, table_id: str, record_id: str) -> None:
@@ -189,7 +193,28 @@ class FeishuBitableClient:
             f"/bitable/v1/apps/{self._app_token}/tables/{table_id}/records/{record_id}",
         )
 
-    # ------------------------------------------------------------ 字段结构管理
+    # ------------------------------------------------------------ 表结构管理
+
+    def list_tables(self) -> list[dict]:
+        """列出 Base 内全部数据表，返回 [{table_id, name, revision}]。"""
+        data = self._request(
+            "GET", f"/bitable/v1/apps/{self._app_token}/tables", params={"page_size": 100}
+        )
+        return data.get("items") or []
+
+    def create_table(self, name: str, fields: list[dict]) -> str:
+        """新增数据表，返回新表 table_id。
+
+        fields 每项：{"field_name": 名称, "type": 类型码,
+        可选 "property": {"options": [{"name": 选项}...]}}。
+        官方文档：POST /bitable/v1/apps/:app_token/tables。
+        """
+        data = self._request(
+            "POST",
+            f"/bitable/v1/apps/{self._app_token}/tables",
+            payload={"table": {"name": name, "fields": fields}},
+        )
+        return data["table_id"]
 
     def list_fields(self, table_id: str) -> list[dict]:
         """拉取数据表全部字段定义。"""
@@ -199,6 +224,28 @@ class FeishuBitableClient:
             params={"page_size": 100},
         )
         return data.get("items") or []
+
+    def create_field(self, table_id: str, field_definition: dict) -> dict:
+        """创建一个字段。
+
+        这是表结构迁移使用的通用能力；不改变既有读写 API 的行为。
+        ``field_definition`` 形如 ``{"field_name": ..., "type": ..., "property": ...}``。
+        """
+        data = self._request(
+            "POST",
+            f"/bitable/v1/apps/{self._app_token}/tables/{table_id}/fields",
+            payload=field_definition,
+        )
+        return data.get("field") or {}
+
+    def update_field(self, table_id: str, field_id: str, field_definition: dict) -> dict:
+        """原地更新字段定义，用于受控 schema repair。"""
+        data = self._request(
+            "PUT",
+            f"/bitable/v1/apps/{self._app_token}/tables/{table_id}/fields/{field_id}",
+            payload=field_definition,
+        )
+        return data.get("field") or {}
 
     def create_select_field(
         self, table_id: str, field_name: str, options: list[str], multi: bool = False
@@ -265,3 +312,16 @@ class FeishuBitableClient:
     def url_field(url: str, text: Optional[str] = None) -> dict:
         """超链接字段写入格式。"""
         return {"text": text or url, "link": url}
+
+    @staticmethod
+    def multi_url_field(urls: list[str]) -> Optional[dict]:
+        """超链接字段写入多个 URL：单对象 + 展示文本换行拼接全部 URL。
+
+        本 Base 的超链接字段为单链接型（实测数组格式报 code=1254068 URLFieldConvFail），
+        link 写首个 URL 保证可点击，text 换行拼接全部 URL 保证逐条可见。
+        urls 为空返回 None（调用方跳过该字段，保持单元格为空）。
+        """
+        urls = [u for u in (u.strip() for u in urls) if u]
+        if not urls:
+            return None
+        return {"text": "\n".join(urls), "link": urls[0]}

@@ -24,3 +24,34 @@ class TestUrlField:
             "text": "MEDISTE 官网",
             "link": "https://www.mediste.com.cn/",
         }
+
+
+class TestMultiUrlField:
+    def test_single_url(self):
+        assert FeishuBitableClient.multi_url_field(["https://example.com/a"]) == {
+            "text": "https://example.com/a",
+            "link": "https://example.com/a",
+        }
+
+    def test_multiple_urls_joined_by_newline(self):
+        """多链接：link 取首个保证可点击，text 换行拼接全部保证逐条可见。"""
+        result = FeishuBitableClient.multi_url_field(
+            ["https://example.com/a", "https://example.com/b"]
+        )
+        assert result == {
+            "text": "https://example.com/a\nhttps://example.com/b",
+            "link": "https://example.com/a",
+        }
+
+    def test_empty_and_blank_urls_return_none(self):
+        assert FeishuBitableClient.multi_url_field([]) is None
+        assert FeishuBitableClient.multi_url_field(["", "  "]) is None
+
+    def test_blank_entries_filtered(self):
+        result = FeishuBitableClient.multi_url_field(
+            ["https://example.com/a", " ", "https://example.com/b"]
+        )
+        assert result == {
+            "text": "https://example.com/a\nhttps://example.com/b",
+            "link": "https://example.com/a",
+        }

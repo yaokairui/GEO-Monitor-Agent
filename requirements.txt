@@ -3,6 +3,7 @@ python-dotenv>=1.0
 pydantic>=2.7
 pydantic-settings>=2.3
 openai>=1.40
+typesafe-sdk>=0.1
 tenacity>=8.4
 loguru>=0.7
 rich>=13.7
