@@ -116,7 +116,7 @@ BASE_V2_TABLES: dict[str, TableSpec] = {
     ),
     "用户问题库": TableSpec(fields={
         "问题编号": _auto_number("Q-"), "用户问题": _text(), "维护人": FieldSpec(11), "品牌标识": _select(("美华康辰", "赫璞HEPU", "弘德堂")),
-        "适用场景": _select(("品牌认知", "产品信息", "活动促销")), "目标测试平台": _multi_select(("DeepSeek", "豆包", "Kimi", "元宝", "千问", "文心一言", "ChatGPT")),
+        "适用场景": _select(("品牌认知", "产品信息", "活动促销")), "目标测试平台": _multi_select(("DeepSeek", "豆包", "Kimi", "元宝", "千问", "文心一言")),
         "启用状态": _checkbox(), "开启深度思考": _checkbox(), "开启联网搜索": _checkbox(),
         "调度参数": _text(), "旧词库编号": _text(), "来源旧记录ID": _text(), "迁移批次": _text(),
     }),
@@ -130,7 +130,7 @@ BASE_V2_TABLES: dict[str, TableSpec] = {
         "发布状态": _select(("计划", "已发布", "失败", "下线")), "版本/备注": _text(),
     }),
     "AI GEO监测库": TableSpec(fields={
-        "监测编号": _auto_number("GEO-"), "监测时间": _date(), "AI平台": _select(("DeepSeek", "豆包", "Kimi", "元宝", "千问", "文心一言", "ChatGPT")),
+        "监测编号": _auto_number("GEO-"), "监测时间": _date(), "AI平台": _select(("DeepSeek", "豆包", "Kimi", "元宝", "千问", "文心一言")),
         "AI回答内容": _text(), "评估得分": _number(), "品牌露出状态": _select(("首位推荐", "包含推荐", "仅背景提及", "未提及")),
         "实体认知质检": _select(("准确识别为出品/子品牌", "误判为代工厂/OEM", "英文拼写错误HERBS", "其他")), "信源摘要": _text(), "命中品牌信源网址": _url(), "旧评估编号": _text(),
         "来源旧记录ID": _text(), "信源数量": _number(), "无品牌问题": _checkbox(), "自然发现": _checkbox(),
@@ -142,7 +142,7 @@ BASE_V2_TABLES: dict[str, TableSpec] = {
         "客户/联系人": _text(), "转化金额": _number(), "发生时间": _date(), "负责人": FieldSpec(11), "归因方式": _select(("直接", "辅助", "人工归因", "未知")), "备注": _text(),
     }),
     "AI GEO监测信源明细": TableSpec(fields={
-        "明细编号": _auto_number("SRC-"), "抓取AI平台": _select(("DeepSeek", "豆包", "Kimi", "元宝", "千问", "文心一言", "ChatGPT")),
+        "明细编号": _auto_number("SRC-"), "抓取AI平台": _select(("DeepSeek", "豆包", "Kimi", "元宝", "千问", "文心一言")),
         "信源平台名称": _select(()), "信源标题": _text(), "信源链接": _url(), "信源质量": _select(("高", "中", "低")),
         "引用内容": _text(), "标记人": FieldSpec(11), "旧信源编号": _text(), "来源旧记录ID": _text(), "URL规范化值": _text(), "迁移批次": _text(),
     }),

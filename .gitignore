@@ -19,6 +19,16 @@ browser_profiles/
 reports/
 .DS_Store
 
+# 企微顺序号状态（跨进程连续分配，运行时自动生成）
+config/.wecom_seq.json
+
 # IDE
 .idea/
 .vscode/
+
+# Local workbench state and frontend dependencies
+data/
+web/node_modules/
+web/playwright-report/
+web/test-results/
+.ruff_cache/

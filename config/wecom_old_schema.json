@@ -1,0 +1,1226 @@
+{
+  "docid": "s3_AGYAYngEAG0CN7a6rY6dkRT61sd93_a",
+  "doc_name": "美华康辰&赫璞HEPU品牌GEO与AI搜索优化监控系统",
+  "sheets": [
+    {
+      "title": "企业知识库",
+      "sheet_id": "mn8PS3",
+      "type": "smartsheet",
+      "record_count": 3,
+      "field_count": 17,
+      "fields": [
+        {
+          "field_id": "f4KdLK",
+          "field_title": "实体编号",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f5yOxd",
+          "field_title": "实体类型",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fC8W08",
+          "field_title": "标准名称",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fF5LUm",
+          "field_title": "品牌标识",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o6Tr8d",
+                "style": 11,
+                "text": "弘德堂"
+              },
+              {
+                "id": "oFhUGL",
+                "style": 13,
+                "text": "美华康辰"
+              },
+              {
+                "id": "oVCFej",
+                "style": 15,
+                "text": "赫璞HEPU"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fG3SAk",
+          "field_title": "企业简介",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fGqQBw",
+          "field_title": "产品与子品牌",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fHCLQG",
+          "field_title": "官网",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fL59fM",
+          "field_title": "知识状态",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fURwDu",
+          "field_title": "最后审核时间",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fXqIZm",
+          "field_title": "备注",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fYjfT2",
+          "field_title": "来源旧记录ID",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fdRDJe",
+          "field_title": "所属企业",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fhlaMm",
+          "field_title": "关联内容",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fmeEBg",
+          "field_title": "商业转化",
+          "field_type": "text"
+        },
+        {
+          "field_id": "ftoeY4",
+          "field_title": "迁移批次",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fUTxC5",
+          "field_title": "关联用户问题_跳转",
+          "field_type": "reference",
+          "property_reference": {
+            "is_multiple": true,
+            "sub_id": "fW9yzU",
+            "sub_title": "用户问题库"
+          }
+        },
+        {
+          "field_id": "fCPoqQ",
+          "field_title": "关联监测_跳转",
+          "field_type": "reference",
+          "property_reference": {
+            "is_multiple": true,
+            "sub_id": "8qqw08",
+            "sub_title": "AI GEO监测库"
+          }
+        }
+      ]
+    },
+    {
+      "title": "用户问题库",
+      "sheet_id": "fW9yzU",
+      "type": "smartsheet",
+      "record_count": 33,
+      "field_count": 18,
+      "fields": [
+        {
+          "field_id": "f0EXUK",
+          "field_title": "问题编号",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f193iY",
+          "field_title": "用户问题",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f3Pb1N",
+          "field_title": "品牌标识",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "oDb6Ez",
+                "style": 11,
+                "text": "弘德堂"
+              },
+              {
+                "id": "oHg2SS",
+                "style": 13,
+                "text": "美华康辰"
+              },
+              {
+                "id": "oefqiF",
+                "style": 15,
+                "text": "赫璞HEPU"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "f5jABI",
+          "field_title": "适用场景",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o5bQnY",
+                "style": 11,
+                "text": "产品信息"
+              },
+              {
+                "id": "oDH5B6",
+                "style": 13,
+                "text": "品牌认知"
+              },
+              {
+                "id": "oalhz2",
+                "style": 15,
+                "text": "活动促销"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "f6c9GS",
+          "field_title": "目标测试平台",
+          "field_type": "select",
+          "property_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "oBpfW8",
+                "style": 13,
+                "text": "Kimi"
+              },
+              {
+                "id": "oKmrMO",
+                "style": 15,
+                "text": "元宝"
+              },
+              {
+                "id": "oSfRt3",
+                "style": 7,
+                "text": "千问"
+              },
+              {
+                "id": "oV1xpv",
+                "style": 17,
+                "text": "文心一言"
+              },
+              {
+                "id": "oYSvXT",
+                "style": 19,
+                "text": "豆包"
+              },
+              {
+                "id": "ox8pOe",
+                "style": 22,
+                "text": "DeepSeek"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fE8OPT",
+          "field_title": "启用状态",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o4xTqV",
+                "style": 11,
+                "text": "0"
+              },
+              {
+                "id": "oUimKt",
+                "style": 13,
+                "text": "1"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fHpYBh",
+          "field_title": "开启深度思考",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "oHj4rn",
+                "style": 11,
+                "text": "0"
+              },
+              {
+                "id": "IDAPbJ",
+                "style": 13,
+                "text": "1"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fMRxjN",
+          "field_title": "开启联网搜索",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "oggqTx",
+                "style": 11,
+                "text": "1"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fNdBCu",
+          "field_title": "调度参数",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fagjnH",
+          "field_title": "旧词库编号",
+          "field_type": "text"
+        },
+        {
+          "field_id": "flzr7i",
+          "field_title": "来源旧记录ID",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fmASMv",
+          "field_title": "迁移批次",
+          "field_type": "text"
+        },
+        {
+          "field_id": "foET2y",
+          "field_title": "企业",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o0ffsr",
+                "style": 11,
+                "text": "ENT-0001"
+              },
+              {
+                "id": "oew8iW",
+                "style": 13,
+                "text": "ENT-0002"
+              },
+              {
+                "id": "onXygo",
+                "style": 15,
+                "text": "ENT-0003"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fyuBE3",
+          "field_title": "关联内容",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fz5HEZ",
+          "field_title": "商业转化",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fzraPp",
+          "field_title": "维护人",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f2wTTk",
+          "field_title": "关联监测_跳转",
+          "field_type": "reference",
+          "property_reference": {
+            "is_multiple": false,
+            "sub_id": "8qqw08",
+            "sub_title": "AI GEO监测库"
+          }
+        },
+        {
+          "field_id": "fMXD3c",
+          "field_title": "关联企业_跳转",
+          "field_type": "reference",
+          "property_reference": {
+            "is_multiple": false,
+            "sub_id": "mn8PS3",
+            "sub_title": "企业知识库"
+          }
+        }
+      ]
+    },
+    {
+      "title": "内容库",
+      "sheet_id": "RRqqia",
+      "type": "smartsheet",
+      "record_count": 1,
+      "field_count": 1,
+      "fields": [
+        {
+          "field_id": "fySD6p",
+          "field_title": "导入子表内容仅一行",
+          "field_type": "text"
+        }
+      ]
+    },
+    {
+      "title": "发布记录",
+      "sheet_id": "x8WrJz",
+      "type": "smartsheet",
+      "record_count": 1,
+      "field_count": 1,
+      "fields": [
+        {
+          "field_id": "fNo4il",
+          "field_title": "导入子表内容仅一行",
+          "field_type": "text"
+        }
+      ]
+    },
+    {
+      "title": "AI GEO监测库",
+      "sheet_id": "8qqw08",
+      "type": "smartsheet",
+      "record_count": 170,
+      "field_count": 27,
+      "fields": [
+        {
+          "field_id": "f140j1",
+          "field_title": "监测编号",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f2fZu7",
+          "field_title": "监测时间",
+          "field_type": "date_time",
+          "property_date_time": {
+            "auto_fill": false,
+            "format": "yyyy/m/d"
+          }
+        },
+        {
+          "field_id": "f3oOEg",
+          "field_title": "AI平台",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "oDAtvm",
+                "style": 13,
+                "text": "DeepSeek"
+              },
+              {
+                "id": "oJKJQ5",
+                "style": 15,
+                "text": "Kimi"
+              },
+              {
+                "id": "oMF0jk",
+                "style": 7,
+                "text": "元宝"
+              },
+              {
+                "id": "oOhMJP",
+                "style": 17,
+                "text": "千问"
+              },
+              {
+                "id": "ofKVvu",
+                "style": 19,
+                "text": "文心一言"
+              },
+              {
+                "id": "oi7SIj",
+                "style": 22,
+                "text": "豆包"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "f6DxnE",
+          "field_title": "AI回答内容",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f76trc",
+          "field_title": "评估得分",
+          "field_type": "number",
+          "property_number": {
+            "decimal_places": -1,
+            "use_separate": false
+          }
+        },
+        {
+          "field_id": "fAVK1d",
+          "field_title": "品牌露出状态",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o92se3",
+                "style": 11,
+                "text": "仅背景提及"
+              },
+              {
+                "id": "oKcqV4",
+                "style": 13,
+                "text": "包含推荐"
+              },
+              {
+                "id": "oWce3W",
+                "style": 15,
+                "text": "未提及"
+              },
+              {
+                "id": "oanwoW",
+                "style": 7,
+                "text": "首位推荐"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fEEKwW",
+          "field_title": "实体认知质检",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o0eOjb",
+                "style": 11,
+                "text": "其他"
+              },
+              {
+                "id": "o3yJHG",
+                "style": 13,
+                "text": "准确识别为出品/子品牌"
+              },
+              {
+                "id": "oLS19P",
+                "style": 15,
+                "text": "英文拼写错误HERBS"
+              },
+              {
+                "id": "oZF6pv",
+                "style": 7,
+                "text": "误判为代工厂/OEM"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fFSuKq",
+          "field_title": "信源摘要",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fGQtoi",
+          "field_title": "命中品牌信源网址",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fHoKin",
+          "field_title": "旧评估编号",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fJIJc4",
+          "field_title": "来源旧记录ID",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fMNRd7",
+          "field_title": "信源数量",
+          "field_type": "number",
+          "property_number": {
+            "decimal_places": -1,
+            "use_separate": false
+          }
+        },
+        {
+          "field_id": "fMTiAu",
+          "field_title": "写入状态",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "ogw4iv",
+                "style": 11,
+                "text": "信源写入失败"
+              },
+              {
+                "id": "oql6vI",
+                "style": 13,
+                "text": "成功"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fMVg5U",
+          "field_title": "迁移批次",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fMiF92",
+          "field_title": "用户问题",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o5A7bj",
+                "style": 11,
+                "text": "Q-0021"
+              },
+              {
+                "id": "o87mss",
+                "style": 13,
+                "text": "Q-0022"
+              },
+              {
+                "id": "oEBW4I",
+                "style": 15,
+                "text": "Q-0023"
+              },
+              {
+                "id": "oEQwL6",
+                "style": 7,
+                "text": "Q-0024"
+              },
+              {
+                "id": "oIUlXK",
+                "style": 17,
+                "text": "Q-0025"
+              },
+              {
+                "id": "oKiG2e",
+                "style": 19,
+                "text": "Q-0026"
+              },
+              {
+                "id": "oLJCmt",
+                "style": 22,
+                "text": "Q-0027"
+              },
+              {
+                "id": "oO4huB",
+                "style": 24,
+                "text": "Q-0028"
+              },
+              {
+                "id": "oOh5kq",
+                "style": 26,
+                "text": "Q-0029"
+              },
+              {
+                "id": "oOlojp",
+                "style": 11,
+                "text": "Q-0030"
+              },
+              {
+                "id": "oRtJp0",
+                "style": 26,
+                "text": "Q-0031"
+              },
+              {
+                "id": "oTCCQT",
+                "style": 26,
+                "text": "Q-0032"
+              },
+              {
+                "id": "oXJmJr",
+                "style": 17,
+                "text": "Q-0033"
+              },
+              {
+                "id": "oZomls",
+                "style": 26,
+                "text": "Q-0034"
+              },
+              {
+                "id": "oaLM5H",
+                "style": 24,
+                "text": "Q-0035"
+              },
+              {
+                "id": "oazkQz",
+                "style": 26,
+                "text": "Q-0036"
+              },
+              {
+                "id": "ob9wLG",
+                "style": 11,
+                "text": "Q-0037"
+              },
+              {
+                "id": "ofUM6N",
+                "style": 13,
+                "text": "Q-0038"
+              },
+              {
+                "id": "og6CQX",
+                "style": 22,
+                "text": "Q-0039"
+              },
+              {
+                "id": "ogLR0g",
+                "style": 13,
+                "text": "Q-0040"
+              },
+              {
+                "id": "ogZVU7",
+                "style": 19,
+                "text": "Q-0041"
+              },
+              {
+                "id": "ohQABh",
+                "style": 17,
+                "text": "Q-0042"
+              },
+              {
+                "id": "oieFEQ",
+                "style": 11,
+                "text": "Q-0043"
+              },
+              {
+                "id": "ojD0Ev",
+                "style": 19,
+                "text": "Q-0044"
+              },
+              {
+                "id": "okNUpP",
+                "style": 19,
+                "text": "Q-0045"
+              },
+              {
+                "id": "olRdGw",
+                "style": 17,
+                "text": "Q-0046"
+              },
+              {
+                "id": "opvUgp",
+                "style": 13,
+                "text": "Q-0047"
+              },
+              {
+                "id": "ordLFf",
+                "style": 11,
+                "text": "Q-0048"
+              },
+              {
+                "id": "oxGWFa",
+                "style": 24,
+                "text": "Q-0049"
+              },
+              {
+                "id": "ozVOMY",
+                "style": 15,
+                "text": "Q-0050"
+              },
+              {
+                "id": "bhNybH",
+                "style": 11,
+                "text": "Q-0051"
+              },
+              {
+                "id": "ISqTXB",
+                "style": 13,
+                "text": "Q-0052"
+              },
+              {
+                "id": "r6k4DZ",
+                "style": 15,
+                "text": "Q-0053"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fTjoF4",
+          "field_title": "企业",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "oTci1H",
+                "style": 11,
+                "text": "ENT-0001"
+              },
+              {
+                "id": "oWTWf3",
+                "style": 13,
+                "text": "ENT-0002"
+              },
+              {
+                "id": "owlyid",
+                "style": 15,
+                "text": "ENT-0003"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fZJOds",
+          "field_title": "商业转化",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fcVpHr",
+          "field_title": "无品牌问题",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "oh8wnA",
+                "style": 11,
+                "text": "0"
+              },
+              {
+                "id": "ouAh8E",
+                "style": 13,
+                "text": "1"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fdCHvD",
+          "field_title": "自然发现",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "owYdiV",
+                "style": 11,
+                "text": "0"
+              },
+              {
+                "id": "XlWxKA",
+                "style": 13,
+                "text": "1"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fizRTx",
+          "field_title": "自然发现率值",
+          "field_type": "number",
+          "property_number": {
+            "decimal_places": -1,
+            "use_separate": false
+          }
+        },
+        {
+          "field_id": "fkQnvh",
+          "field_title": "正向露出率值",
+          "field_type": "number",
+          "property_number": {
+            "decimal_places": -1,
+            "use_separate": false
+          }
+        },
+        {
+          "field_id": "fo9YeH",
+          "field_title": "首位推荐率值",
+          "field_type": "number",
+          "property_number": {
+            "decimal_places": -1,
+            "use_separate": false
+          }
+        },
+        {
+          "field_id": "frr44u",
+          "field_title": "未提及率值",
+          "field_type": "number",
+          "property_number": {
+            "decimal_places": -1,
+            "use_separate": false
+          }
+        },
+        {
+          "field_id": "ft8PUM",
+          "field_title": "实体异常率值",
+          "field_type": "number",
+          "property_number": {
+            "decimal_places": -1,
+            "use_separate": false
+          }
+        },
+        {
+          "field_id": "fImKIf",
+          "field_title": "关联用户问题_跳转",
+          "field_type": "reference",
+          "property_reference": {
+            "is_multiple": false,
+            "sub_id": "fW9yzU",
+            "sub_title": "用户问题库"
+          }
+        },
+        {
+          "field_id": "flyViD",
+          "field_title": "关联企业_跳转",
+          "field_type": "reference",
+          "property_reference": {
+            "is_multiple": false,
+            "sub_id": "mn8PS3",
+            "sub_title": "企业知识库"
+          }
+        },
+        {
+          "field_id": "f5MzUK",
+          "field_title": "关联信源明细_跳转",
+          "field_type": "reference",
+          "property_reference": {
+            "is_multiple": true,
+            "sub_id": "gKu2rV",
+            "sub_title": "AI GEO监测信源明细"
+          }
+        }
+      ]
+    },
+    {
+      "title": "商业转化记录",
+      "sheet_id": "SzvUue",
+      "type": "smartsheet",
+      "record_count": 1,
+      "field_count": 1,
+      "fields": [
+        {
+          "field_id": "f1yVoZ",
+          "field_title": "导入子表内容仅一行",
+          "field_type": "text"
+        }
+      ]
+    },
+    {
+      "title": "AI GEO监测信源明细",
+      "sheet_id": "gKu2rV",
+      "type": "smartsheet",
+      "record_count": 1926,
+      "field_count": 14,
+      "fields": [
+        {
+          "field_id": "f1fgBu",
+          "field_title": "明细编号",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f30LsQ",
+          "field_title": "抓取AI平台",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o3YDsC",
+                "style": 11,
+                "text": "ChatGPT"
+              },
+              {
+                "id": "oJQzD4",
+                "style": 13,
+                "text": "DeepSeek"
+              },
+              {
+                "id": "oPTmvj",
+                "style": 15,
+                "text": "Kimi"
+              },
+              {
+                "id": "oTAbFk",
+                "style": 7,
+                "text": "元宝"
+              },
+              {
+                "id": "ofNOsA",
+                "style": 17,
+                "text": "千问"
+              },
+              {
+                "id": "ort1YA",
+                "style": 19,
+                "text": "文心一言"
+              },
+              {
+                "id": "ozfV9v",
+                "style": 22,
+                "text": "豆包"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "f3Z9Eo",
+          "field_title": "信源平台名称",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "o0UjeV",
+                "style": 11,
+                "text": "1688"
+              },
+              {
+                "id": "o7IIvP",
+                "style": 13,
+                "text": "19楼"
+              },
+              {
+                "id": "o8S2hn",
+                "style": 15,
+                "text": "39健康网"
+              },
+              {
+                "id": "o8rNii",
+                "style": 7,
+                "text": "AgeClub"
+              },
+              {
+                "id": "o8yVks",
+                "style": 17,
+                "text": "CSDN"
+              },
+              {
+                "id": "o9BtZq",
+                "style": 19,
+                "text": "FoodTalks"
+              },
+              {
+                "id": "o9n7wZ",
+                "style": 22,
+                "text": "Foodaily"
+              },
+              {
+                "id": "oDDtKJ",
+                "style": 24,
+                "text": "中华网"
+              },
+              {
+                "id": "oDJsKT",
+                "style": 26,
+                "text": "中国日报"
+              },
+              {
+                "id": "oFvV9a",
+                "style": 11,
+                "text": "京东"
+              },
+              {
+                "id": "oKhUmY",
+                "style": 13,
+                "text": "什么值得买"
+              },
+              {
+                "id": "oLET77",
+                "style": 26,
+                "text": "今日头条"
+              },
+              {
+                "id": "oN4pVq",
+                "style": 24,
+                "text": "其他门户"
+              },
+              {
+                "id": "oPEDbe",
+                "style": 22,
+                "text": "凤凰网"
+              },
+              {
+                "id": "oRKwOe",
+                "style": 13,
+                "text": "厦门人才网"
+              },
+              {
+                "id": "oRiZlN",
+                "style": 17,
+                "text": "启艾网"
+              },
+              {
+                "id": "oTR7Xh",
+                "style": 19,
+                "text": "官网"
+              },
+              {
+                "id": "oVPbjZ",
+                "style": 11,
+                "text": "小红书"
+              },
+              {
+                "id": "oXolri",
+                "style": 13,
+                "text": "微信公众号"
+              },
+              {
+                "id": "oYyaq1",
+                "style": 15,
+                "text": "抖音"
+              },
+              {
+                "id": "oZakda",
+                "style": 15,
+                "text": "搜狐号"
+              },
+              {
+                "id": "ocrc9B",
+                "style": 11,
+                "text": "新华网"
+              },
+              {
+                "id": "oiFgI7",
+                "style": 22,
+                "text": "淘宝"
+              },
+              {
+                "id": "oj7YLw",
+                "style": 26,
+                "text": "百家号"
+              },
+              {
+                "id": "ok3HYZ",
+                "style": 17,
+                "text": "知乎"
+              },
+              {
+                "id": "oki1x2",
+                "style": 17,
+                "text": "网易号"
+              },
+              {
+                "id": "ollooc",
+                "style": 11,
+                "text": "薄荷网"
+              },
+              {
+                "id": "ot3oTc",
+                "style": 22,
+                "text": "赢商网"
+              },
+              {
+                "id": "otK8Nt",
+                "style": 11,
+                "text": "顺企网"
+              },
+              {
+                "id": "oxiTqq",
+                "style": 22,
+                "text": "黔西南热线"
+              },
+              {
+                "id": "ozvTZi",
+                "style": 17,
+                "text": "齐鲁网"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "f7G3Uv",
+          "field_title": "信源标题",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f7nSzw",
+          "field_title": "信源链接",
+          "field_type": "text"
+        },
+        {
+          "field_id": "f967LH",
+          "field_title": "信源质量",
+          "field_type": "single_select",
+          "property_single_select": {
+            "is_quick_add": true,
+            "options": [
+              {
+                "id": "oRa1Fp",
+                "style": 11,
+                "text": "中"
+              },
+              {
+                "id": "ogPNCM",
+                "style": 13,
+                "text": "低"
+              },
+              {
+                "id": "ouu8Kv",
+                "style": 15,
+                "text": "高"
+              }
+            ]
+          }
+        },
+        {
+          "field_id": "fCHK9T",
+          "field_title": "引用内容",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fHExcy",
+          "field_title": "旧信源编号",
+          "field_type": "text"
+        },
+        {
+          "field_id": "faORdL",
+          "field_title": "来源旧记录ID",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fiDSxD",
+          "field_title": "URL规范化值",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fjpUS1",
+          "field_title": "迁移批次",
+          "field_type": "text"
+        },
+        {
+          "field_id": "foZSYq",
+          "field_title": "AI GEO监测",
+          "field_type": "text"
+        },
+        {
+          "field_id": "fqTLg8",
+          "field_title": "匹配自有内容",
+          "field_type": "text"
+        },
+        {
+          "field_id": "frtlNf",
+          "field_title": "标记人",
+          "field_type": "text"
+        }
+      ]
+    }
+  ]
+}

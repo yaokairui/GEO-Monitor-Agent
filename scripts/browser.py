@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import time
@@ -32,6 +33,14 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PROFILE_DIR = PROJECT_ROOT / "browser_profiles" / "automation"
 CDP_PORT = 9333
 CDP_URL = f"http://127.0.0.1:{CDP_PORT}"
+
+
+def attach_playwright(playwright, *, timeout: int | None = None):
+    """Attach without overriding download behavior on the user's persistent Chrome."""
+    options = {"no_defaults": True}
+    if timeout is not None:
+        options["timeout"] = timeout
+    return playwright.chromium.connect_over_cdp(CDP_URL, **options)
 
 PLATFORM_URLS = {
     "doubao": "https://www.doubao.com/chat/",
@@ -47,8 +56,10 @@ CHROME_MAC = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 def cdp_alive() -> bool:
     try:
-        return requests.get(f"{CDP_URL}/json/version", timeout=2).ok
-    except Exception:
+        # 环境里可能配了 HTTP_PROXY，本机调试端口必须直连（走代理会拿到 502）
+        return requests.get(f"{CDP_URL}/json/version", timeout=2,
+                            proxies={"http": None, "https": None}).ok
+    except requests.RequestException:
         return False
 
 
@@ -56,19 +67,43 @@ def _main_pid() -> int | None:
     """自动化 Chrome 主进程 pid（命令行含调试端口），找不到返回 None。"""
     try:
         out = subprocess.run(
-            ["pgrep", "-fl", "remote-debugging-port=9333"], capture_output=True, text=True
+            ["pgrep", "-fl", "remote-debugging-port=9333"], check=False, capture_output=True, text=True
         )
         for line in out.stdout.splitlines():
             # 只要主进程：路径以 MacOS/Google Chrome 结尾且不是 Helper
             if "MacOS/Google Chrome" in line and "Helper" not in line:
                 return int(line.split()[0])
-    except Exception:
+    except (OSError, ValueError, IndexError):
         pass
     return None
 
 
+def find_chrome() -> str:
+    """Find a Chrome executable on macOS or Windows."""
+    candidates: list[Path] = []
+    if sys.platform == "darwin":
+        candidates.append(Path(CHROME_MAC))
+    elif sys.platform == "win32":
+        for env_name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            root = __import__("os").environ.get(env_name)
+            if root:
+                candidates.append(Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    path_names = ("google-chrome", "chrome") if sys.platform != "win32" else ("chrome.exe", "chrome")
+    for name in path_names:
+        executable = shutil.which(name)
+        if executable:
+            return executable
+    raise FileNotFoundError("找不到 Google Chrome，请安装 Chrome 或将其可执行文件加入 PATH")
+
+
 def set_window_visible(visible: bool) -> bool:
     """把自动化 Chrome 的窗口最小化（False）或恢复显示（True）。"""
+    if sys.platform != "darwin":
+        print("窗口显示控制仅支持 macOS；请在桌面手动显示 Chrome 窗口")
+        return False
     if not cdp_alive():
         print("自动化浏览器未运行，先执行: python scripts/browser.py start")
         return False
@@ -76,7 +111,6 @@ def set_window_visible(visible: bool) -> bool:
     if pid is None:
         print("未识别到自动化 Chrome 主进程")
         return False
-    action = "ax minimized is false" if visible else "ax minimized is true"
     action_desc = "显示" if visible else "最小化"
     script = (
         'tell application "System Events"\n'
@@ -88,7 +122,7 @@ def set_window_visible(visible: bool) -> bool:
     )
     try:
         result = subprocess.run(
-            ["osascript", "-e", script], capture_output=True, text=True, timeout=15
+            ["osascript", "-e", script], check=False, capture_output=True, text=True, timeout=15
         )
     except subprocess.TimeoutExpired:
         print(f"{action_desc}窗口超时（显示器睡眠/系统授权弹窗未处理时会发生，唤醒屏幕后重试）")
@@ -110,9 +144,22 @@ def start(show: bool = False) -> int:
             set_window_visible(False)  # 尽力最小化；失败不影响跑测
         return 0
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    import shutil
 
-    chrome = CHROME_MAC if Path(CHROME_MAC).exists() else shutil.which("google-chrome") or "chrome"
+    # 清掉崩溃残留的 SingletonLock，否则新实例会认为 profile 被占用而静默退出
+    for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        stale = PROFILE_DIR / name
+        if stale.exists() or stale.is_symlink():
+            try:
+                stale.unlink()
+                print(f"已清理残留锁 {name}")
+            except OSError:
+                pass
+
+    try:
+        chrome = find_chrome()
+    except FileNotFoundError as exc:
+        print(str(exc))
+        return 1
     argv = [
         chrome,
         f"--remote-debugging-port={CDP_PORT}",
@@ -124,7 +171,27 @@ def start(show: bool = False) -> int:
     ]
     if not show:
         argv.insert(1, "--start-minimized")  # 静默启动：窗口最小化，不抢占桌面
-    subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def spawn(extra: list[str]) -> None:
+        # 关键点：必须 start_new_session 脱离当前进程组，否则父进程（跑测脚本/终端）退出时
+        # Chrome 会被一起带走。实测 macOS 下 `open -na` 那套反而起不来 CDP 端口，
+        # 直接拉二进制 + 独立 --user-data-dir 才稳定。
+        subprocess.Popen(
+            [chrome, *extra, *argv[1:]],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    spawn([])
+    for _ in range(12):
+        if cdp_alive():
+            break
+        time.sleep(1)
+    if not cdp_alive():
+        # 从受限上下文（定时任务/自动化 shell）拉起时，Chrome 的 GPU/网络子进程
+        # 建不了沙箱 → "GPU process isn't usable. Goodbye." 直接自杀。
+        # 兜底：关掉沙箱与 GPU 再拉一次。
+        print("常规启动未就绪，改用 --no-sandbox 重试…")
+        spawn(["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"])
     for _ in range(30):
         if cdp_alive():
             if show:
@@ -151,10 +218,11 @@ def login(platform: str) -> int:
         print("无法自动显示窗口：请手动点开程序坞里的 Chrome 窗口，或重跑本命令并在授权弹窗点「允许」")
         return 1
 
+    from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
-        browser = pw.chromium.connect_over_cdp(CDP_URL)
+        browser = attach_playwright(pw)
         context = browser.contexts[0]
         page = context.new_page()
         print(f"打开 {PLATFORM_URLS[platform]} ，请在窗口中完成登录（10 分钟超时）…")
@@ -175,7 +243,7 @@ def login(platform: str) -> int:
                         break
                 else:
                     stable = None
-            except Exception:
+            except PlaywrightError:
                 stable = None
             time.sleep(2)
         page.close()

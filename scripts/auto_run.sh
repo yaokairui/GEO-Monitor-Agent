@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# 全量跑测入口：手动双击或 crontab 调用均可。全程不打扰桌面：
+# 品牌认知 V2 跑测入口：手动双击或定时任务调用。全程不打扰桌面：
 # 自动化浏览器窗口在屏幕外跑，结束后系统通知弹一条，看板刷新但不自动打开。
-# 用法（crontab 示例，每 2 小时一轮）：
-#   0 */2 * * * cd /Users/huasheng/projects/i/GEO-Monitor-Agent && .venv/bin/python scripts/auto_run.sh >> logs/cron.log 2>&1
+# 用法：bash scripts/auto_run.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
 

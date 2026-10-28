@@ -14,6 +14,7 @@ import re
 import sys
 from collections import Counter
 from datetime import datetime, timedelta
+from html import escape
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -22,10 +23,11 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import requests
 
 from config.settings import get_settings
-from core.feishu_client import FeishuBitableClient, FeishuAPIError
-from core.preflight import load_config_overrides, PreflightError
-from core.schema import TableSchema
 from core.base_v2_migration import extract_relation_ids
+from core.feishu_client import FeishuAPIError, FeishuBitableClient
+from core.pipeline import v2_discovery_flags
+from core.preflight import PreflightError, load_config_overrides
+from core.schema import TableSchema
 
 ECHARTS_CDN = "https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"
 DEFAULT_OUTPUT = PROJECT_ROOT / "reports" / "dashboard.html"
@@ -42,9 +44,134 @@ PLATFORM_ORDER = ["DeepSeek", "豆包", "Kimi", "元宝", "千问", "文心一�
 # ---------------------------------------------------------------- 数据获取
 
 
-def _ms_to_date(ms: int | float) -> str:
+def _ms_to_date(ms: float) -> str:
     """毫秒级 Unix 时间戳 → 本地时区日期字符串 YYYY-MM-DD。"""
     return datetime.fromtimestamp(int(ms) / 1000).strftime("%Y-%m-%d")
+
+
+# ---------------------------------------------------------------- 企微读取
+#
+# 飞书停用后，看板的数据源改成企微智能表格。build_v2_dataset 是按飞书原生值的
+# 形状写的（关联字段是 {"link_record_ids": [...]}、单选是纯文本、日期是毫秒数），
+# 所以这里把企微的 CellValue 归一成同形，下游渲染逻辑一行都不用改。
+
+
+def _plain(value):
+    """CellValue / 原生标量 → 飞书风格标量（单值给标量，多值给列表）。"""
+    if isinstance(value, list):
+        texts = [
+            str(x.get("text") if isinstance(x, dict) else x)
+            for x in value
+            if (x.get("text") if isinstance(x, dict) else x) not in (None, "")
+        ]
+        if not texts:
+            return None
+        return texts[0] if len(texts) == 1 else texts
+    return value
+
+
+def _plain_text(value) -> str:
+    plain = _plain(value)
+    if isinstance(plain, list):
+        return "、".join(plain)
+    return str(plain) if plain is not None else ""
+
+
+def _rel(record_id: str) -> list:
+    """构造与飞书关联字段同形的值。
+
+    必须是列表形态：[{"record_ids": [...]}]。
+    extract_relation_ids 只认这种结构，给成 {"link_record_ids": [...]} 会静默
+    返回空集合，看板就变成「监测数 0」——排查过一次，别再踩。
+    """
+    return [{"record_ids": [record_id]}] if record_id else []
+
+
+def load_from_wecom(reader, cfg: dict) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """从企微四张业务表拉数据，返回 (企业, 词库, 监测, 信源)，形状对齐飞书。"""
+    sheets = cfg.get("sheet_by_title") or cfg.get("sheet_by_role") or {}
+
+    def rows(title: str) -> list[dict]:
+        sheet_id = sheets.get(title)
+        if not sheet_id:
+            raise SystemExit(f"config/wecom_fields.json 缺子表 {title} 的 sheet_id")
+        return list(reader.list_records(sheet_id))
+
+    # 企业知识库：实体编号（ENT-000x）→ record_id
+    entities: list[dict] = []
+    entity_id_by_code: dict[str, str] = {}
+    for r in rows("企业知识库"):
+        f = r.get("fields") or {}
+        code = _plain_text(f.get("实体编号"))
+        if code:
+            entity_id_by_code[code] = r["record_id"]
+        entities.append({"record_id": r["record_id"], "fields": {
+            "标准名称": _plain_text(f.get("标准名称")),
+            "实体编号": code,
+            "品牌标识": _plain_text(f.get("品牌标识")),
+        }})
+
+    # 用户问题库：问题编号（Q-00xx）→ record_id
+    questions: list[dict] = []
+    question_id_by_code: dict[str, str] = {}
+    for r in rows("用户问题库"):
+        f = r.get("fields") or {}
+        code = _plain_text(f.get("问题编号"))
+        if code:
+            question_id_by_code[code] = r["record_id"]
+        questions.append({"record_id": r["record_id"], "fields": {
+            "用户问题": _plain_text(f.get("用户问题")),
+            "问题编号": code,
+            "品牌标识": _plain_text(f.get("品牌标识")),
+            "适用场景": _plain_text(f.get("适用场景")),
+            "目标测试平台": _plain(f.get("目标测试平台")) or [],
+            # 企微是单选 "1"/"0"，这里还原成飞书复选框的布尔语义：
+            # 保留字符串会让 bool("0") == True，统计全变成「已启用」。
+            "启用状态": str(_plain(f.get("启用状态")) or "0").strip() == "1",
+            "企业": _rel(entity_id_by_code.get(_plain_text(f.get("企业")), "")),
+        }})
+
+    # AI GEO监测库：监测编号（GEO-0xxx）→ record_id，供信源明细回填关联
+    monitors: list[dict] = []
+    monitor_id_by_code: dict[str, str] = {}
+    for r in rows("AI GEO监测库"):
+        f = r.get("fields") or {}
+        code = _plain_text(f.get("监测编号"))
+        if code:
+            monitor_id_by_code[code] = r["record_id"]
+        raw_time = f.get("监测时间")
+        try:
+            ms = int(str(_plain(raw_time)).strip())
+        except (TypeError, ValueError):
+            ms = None
+        score = _plain(f.get("评估得分"))
+        try:
+            score = float(score) if score is not None else None
+        except (TypeError, ValueError):
+            score = None
+        monitors.append({"record_id": r["record_id"], "fields": {
+            "监测编号": code,
+            "监测时间": ms,
+            "AI平台": _plain_text(f.get("AI平台")),
+            "AI回答内容": _plain_text(f.get("AI回答内容")),
+            "评估得分": score,
+            "品牌露出状态": _plain_text(f.get("品牌露出状态")),
+            "实体认知质检": _plain_text(f.get("实体认知质检")),
+            "用户问题": _rel(question_id_by_code.get(_plain_text(f.get("用户问题")), "")),
+            "企业": _rel(entity_id_by_code.get(_plain_text(f.get("企业")), "")),
+        }})
+
+    sources: list[dict] = []
+    for r in rows("AI GEO监测信源明细"):
+        f = r.get("fields") or {}
+        sources.append({"record_id": r["record_id"], "fields": {
+            "AI GEO监测": _rel(monitor_id_by_code.get(_plain_text(f.get("AI GEO监测")), "")),
+            "抓取AI平台": _plain_text(f.get("抓取AI平台")),
+            "信源平台名称": _plain_text(f.get("信源平台名称")),
+            "信源质量": _plain_text(f.get("信源质量")),
+        }})
+
+    return entities, questions, monitors, sources
 
 
 def fetch_evals(client: FeishuBitableClient, table_id: str, f) -> list[dict]:
@@ -122,6 +249,18 @@ def build_dataset(evals: list[dict], sources: list[dict]) -> dict:
         s["ai_platform"] for s in sources if s["ai_platform"]
     }
 
+    ordered = [p for p in PLATFORM_ORDER if p in platforms] + sorted(
+        platforms - set(PLATFORM_ORDER)
+    )
+    return {
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "date_min": min(dates) if dates else None,
+        "date_max": max(dates) if dates else None,
+        "ai_platforms": ordered,
+        "evals": evals,
+        "sources": sources,
+    }
+
 
 V2_TABLE_NAMES = ("企业知识库", "用户问题库", "AI GEO监测库", "AI GEO监测信源明细")
 V2_KEYWORDS = {"赫璞HEPU": ("赫璞", "hepu"), "美华康辰": ("美华康辰", "mediste"), "弘德堂": ("弘德堂",)}
@@ -140,7 +279,7 @@ def build_v2_dataset(entities: list[dict], questions: list[dict], monitors: list
         f = r.get("fields") or {}; qids = extract_relation_ids(f.get("用户问题")); eid = next((entity_by_id.get(x) for x in extract_relation_ids(f.get("企业"))), "")
         q = question_by_id.get(next(iter(qids), ""), {})
         raw_time = f.get("监测时间"); date = _ms_to_date(raw_time) if isinstance(raw_time, (int, float)) else None
-        monitor_rows.append({"record_id": r.get("record_id"), "date": date, "platform": f.get("AI平台"), "score": f.get("评估得分"), "exposure": f.get("品牌露出状态"), "entity_qc": f.get("实体认知质检"), "answer": f.get("AI回答内容") or "", "question": q.get("question", ""), "entity": eid, "question_id": next(iter(qids), "")})
+        monitor_rows.append({"record_id": r.get("record_id"), "date": date, "platform": f.get("AI平台"), "score": f.get("评估得分"), "exposure": f.get("品牌露出状态"), "entity_qc": f.get("实体认知质检"), "answer": f.get("AI回答内容") or "", "question": q.get("question", ""), "entity": eid, "question_id": next(iter(qids), ""), "capture_status": f.get("采集状态") or "completed"})
     monitor_ids = {r["record_id"] for r in monitor_rows}
     source_rows = []
     for r in sources:
@@ -148,20 +287,29 @@ def build_v2_dataset(entities: list[dict], questions: list[dict], monitors: list
         source_rows.append({"record_id": r.get("record_id"), "monitor_id": mid, "ai_platform": f.get("抓取AI平台"), "platform": f.get("信源平台名称"), "quality": f.get("信源质量")})
     for row in monitor_rows:
         row["source_count"] = sum(1 for s in source_rows if s["monitor_id"] == row["record_id"])
-        keys = V2_KEYWORDS.get(row["entity"], ())
-        row["spontaneous"] = bool(keys) and not any(k.lower() in row["question"].lower() for k in keys) and any(k.lower() in str(row.get("answer", "")).lower() for k in keys)
+        row["unbranded"], row["spontaneous"] = v2_discovery_flags(row["question"], row.get("answer", ""), row["entity"])
     return {"mode": "v2", "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "entities": entities, "questions": list(question_by_id.values()), "monitors": monitor_rows, "sources": source_rows, "evals": monitor_rows, "date_min": min((x["date"] for x in monitor_rows if x["date"]), default=None), "date_max": max((x["date"] for x in monitor_rows if x["date"]), default=None), "ai_platforms": sorted({x["platform"] for x in monitor_rows if x["platform"]})}
 
 
+def _valid_discovery_sample(row: dict) -> bool:
+    return bool(row.get("question", "").strip() and row.get("answer", "").strip() and row.get("entity") and row.get("capture_status", "completed") == "completed") and not any(k.lower() in row["question"].lower() for k in V2_KEYWORDS.get(row.get("entity"), (row.get("entity", ""),)))
+
+
 def v2_metrics(dataset: dict) -> dict:
-    monitors = dataset.get("monitors", []); sources = dataset.get("sources", [])
+    monitors = dataset.get("monitors", [])
+    sources = dataset.get("sources", [])
     by_entity = {}
-    for entity in {q.get("entity") for q in dataset.get("questions", []) if q.get("entity")}:
-        rows = [m for m in monitors if m.get("entity") == entity]; by_entity[entity] = {"monitors": len(rows), "spontaneous": sum(bool(m.get("spontaneous")) for m in rows), "positive": sum(m.get("exposure") in EXPOSURE_POSITIVE for m in rows), "first": sum(m.get("exposure") == "首位推荐" for m in rows), "unmentioned": sum(m.get("exposure") == "未提及" for m in rows), "entity_anomaly": sum(m.get("entity_qc") not in (None, "准确识别为出品/子品牌", "其他") for m in rows)}
-    positive = sum(m.get("exposure") in EXPOSURE_POSITIVE for m in monitors)
-    no_brand = [m for m in monitors if not any(k.lower() in m.get("question", "").lower() for k in V2_KEYWORDS.get(m.get("entity"), ()))]
+    entities = {q.get("entity") for q in dataset.get("questions", [])} | {m.get("entity") for m in monitors}
+    for entity in sorted(e for e in entities if e):
+        rows = [m for m in monitors if m.get("entity") == entity]
+        unbranded = [m for m in rows if _valid_discovery_sample(m)]
+        spontaneous = sum(bool(m.get("spontaneous")) for m in unbranded)
+        by_entity[entity] = {"monitors": len(rows), "spontaneous": spontaneous, "unbranded_monitor_count": len(unbranded), "spontaneous_rate": spontaneous / len(unbranded) if unbranded else None, "positive": sum(m.get("exposure") in EXPOSURE_POSITIVE for m in rows), "first": sum(m.get("exposure") == "首位推荐" for m in rows), "unmentioned": sum(m.get("exposure") == "未提及" for m in rows), "entity_anomaly": sum(m.get("entity_qc") not in (None, "准确识别为出品/子品牌", "其他") for m in rows)}
+    no_brand = [m for m in monitors if _valid_discovery_sample(m)]
     spontaneous = sum(bool(m.get("spontaneous")) for m in no_brand)
-    return {"monitor_total": len(monitors), "spontaneous_rate": spontaneous / len(no_brand) if no_brand else 0, "positive_rate": positive / len(monitors) if monitors else 0, "first_rate": sum(m.get("exposure") == "首位推荐" for m in monitors) / len(monitors) if monitors else 0, "unmentioned_rate": sum(m.get("exposure") == "未提及" for m in monitors) / len(monitors) if monitors else 0, "entity_anomaly_rate": sum(m.get("entity_qc") not in (None, "准确识别为出品/子品牌", "其他") for m in monitors) / len(monitors) if monitors else 0, "source_total": len(sources), "by_entity": by_entity, "empty_state": not monitors and not sources, "unbranded_monitor_count": len(no_brand), "matrix": _v2_platform_matrix(monitors), "opportunities": _v2_opportunities(monitors), "entity_risk": Counter((m.get("entity_qc") or "其他") for m in monitors)}
+    def rate(count):
+        return count / len(monitors) if monitors else None
+    return {"monitor_total": len(monitors), "spontaneous_rate": spontaneous / len(no_brand) if no_brand else None, "positive_rate": rate(sum(m.get("exposure") in EXPOSURE_POSITIVE for m in monitors)), "first_rate": rate(sum(m.get("exposure") == "首位推荐" for m in monitors)), "unmentioned_rate": rate(sum(m.get("exposure") == "未提及" for m in monitors)), "entity_anomaly_rate": rate(sum(m.get("entity_qc") not in (None, "准确识别为出品/子品牌", "其他") for m in monitors)), "source_total": len(sources), "by_entity": by_entity, "empty_state": not monitors and not sources, "unbranded_monitor_count": len(no_brand), "matrix": _v2_platform_matrix(monitors), "opportunities": _v2_opportunities(monitors), "entity_risk": Counter((m.get("entity_qc") or "其他") for m in monitors)}
 
 
 def _v2_platform_matrix(monitors: list[dict]) -> dict:
@@ -181,25 +329,15 @@ def _v2_opportunities(monitors: list[dict]) -> dict:
 
 def render_v2_html(dataset: dict) -> str:
     metrics = dataset.get("v2_metrics") or v2_metrics(dataset); empty = dataset.get("empty_message", "")
-    def pct(v): return f"{v * 100:.1f}%"
+    def pct(v): return "N/A" if v is None else f"{v * 100:.1f}%"
+    def esc(value): return escape(str(value or ""), quote=True)
+    empty = esc(empty)
     kpis = [("监测总次数", metrics["monitor_total"]), ("自然发现率", pct(metrics["spontaneous_rate"])), ("正向露出率", pct(metrics["positive_rate"])), ("首位推荐率", pct(metrics["first_rate"])), ("未提及率", pct(metrics["unmentioned_rate"])), ("实体认知异常率", pct(metrics["entity_anomaly_rate"])), ("信源总数", len(dataset["sources"]))]
-    cards = "".join(f"<article><h3>{e}</h3><p>监测数 {v['monitors']} · 自然发现率 {pct(v['spontaneous']/v['monitors']) if v['monitors'] else '0.0%'} · 正向露出率 {pct(v['positive']/v['monitors']) if v['monitors'] else '0.0%'} · 首位推荐率 {pct(v['first']/v['monitors']) if v['monitors'] else '0.0%'} · 未提及率 {pct(v['unmentioned']/v['monitors']) if v['monitors'] else '0.0%'} · 实体异常率 {pct(v['entity_anomaly']/v['monitors']) if v['monitors'] else '0.0%'}</p></article>" for e,v in metrics["by_entity"].items())
-    def table(rows): return "<table><tr><th>用户问题</th><th>目标实体</th><th>AI平台</th><th>露出状态</th></tr>" + "".join(f"<tr><td>{r['question']}</td><td>{r['entity']}</td><td>{r['platform']}</td><td>{r['exposure']}</td></tr>" for r in rows) + "</table>"
-    matrix = "".join(f"<li>{k}: 监测数 {v['monitor_count']} / 自然发现 {v['spontaneous']} / 正向 {v['positive']} / 未提及 {v['unmentioned']}</li>" for k,v in metrics["matrix"].items()) or "<li>暂无矩阵数据</li>"
-    risk = "".join(f"<li>{k}: {v}</li>" for k,v in metrics["entity_risk"].items()) or "<li>暂无实体风险</li>"
+    cards = "".join(f"<article><h3>{esc(e)}</h3><p>监测数 {v['monitors']} · 自然发现率 {pct(v['spontaneous_rate'])} · 正向露出率 {pct(v['positive']/v['monitors']) if v['monitors'] else 'N/A'} · 首位推荐率 {pct(v['first']/v['monitors']) if v['monitors'] else 'N/A'} · 未提及率 {pct(v['unmentioned']/v['monitors']) if v['monitors'] else 'N/A'} · 实体异常率 {pct(v['entity_anomaly']/v['monitors']) if v['monitors'] else 'N/A'}</p></article>" for e,v in metrics["by_entity"].items())
+    def table(rows): return "<table><tr><th>用户问题</th><th>目标实体</th><th>AI平台</th><th>露出状态</th></tr>" + "".join(f"<tr><td>{esc(r['question'])}</td><td>{esc(r['entity'])}</td><td>{esc(r['platform'])}</td><td>{esc(r['exposure'])}</td></tr>" for r in rows) + "</table>"
+    matrix = "".join(f"<li>{esc(k)}: 监测数 {v['monitor_count']} / 自然发现 {v['spontaneous']} / 正向 {v['positive']} / 未提及 {v['unmentioned']}</li>" for k,v in metrics["matrix"].items()) or "<li>暂无矩阵数据</li>"
+    risk = "".join(f"<li>{esc(k)}: {v}</li>" for k,v in metrics["entity_risk"].items()) or "<li>暂无实体风险</li>"
     return f"<!doctype html><html lang='zh-CN'><meta charset='utf-8'><title>V2 GEO Dashboard</title><style>body{{font-family:system-ui;margin:32px;background:#f5f7fb}}section,article{{background:white;padding:18px;margin:12px 0;border-radius:10px}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}}table{{width:100%;border-collapse:collapse}}td,th{{padding:8px;border-bottom:1px solid #eee;text-align:left}}</style><h1>V2 GEO 看板</h1><p id='empty'>{empty}</p><section id='kpi'><h2>核心 KPI</h2><div class='grid'>{''.join(f'<article><b>{k}</b><div>{v}</div></article>' for k,v in kpis)}</div></section><section id='entities'><h2>品牌 / 企业总览</h2>{cards or '<p>暂无监测数据</p>'}</section><section id='matrix'><h2>企业 × AI平台</h2><ul>{matrix}</ul></section><section id='opportunities'><h2>GEO机会问题</h2><h3>最容易获得目标实体露出</h3>{table(metrics['opportunities']['exposed'])}<h3>目标实体未出现</h3>{table(metrics['opportunities']['missing'])}</section><section id='risk'><h2>实体认知风险</h2><ul>{risk}</ul></section></html>"
-    ordered = [p for p in PLATFORM_ORDER if p in platforms] + sorted(
-        platforms - set(PLATFORM_ORDER)
-    )
-    return {
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "date_min": min(dates) if dates else None,
-        "date_max": max(dates) if dates else None,
-        "ai_platforms": ordered,
-        "evals": evals,
-        "sources": sources,
-    }
-
 # ---------------------------------------------------------------- ECharts 下载
 
 
@@ -725,7 +863,7 @@ def render_html(dataset: dict, echarts_js: str | None) -> str:
 
 
 DATA_BLOCK_RE = re.compile(
-    r'<script id="dashboard-data" type="application/json">(.*?)</script>', re.S
+    r'<script id="dashboard-data" type="application/json">(.*?)</script>', re.DOTALL
 )
 REQUIRED_KEYS = ["generated_at", "date_min", "date_max", "ai_platforms", "evals", "sources", "embedded"]
 REQUIRED_CONTAINERS = ["chart-trend", "chart-exposure", "pie-grid", "detail-table",
@@ -795,7 +933,7 @@ def print_summary(evals: list[dict], sources: list[dict], cutoff: str | None) ->
     if cutoff:
         print(f"--days 筛选: 仅统计 {cutoff} 之后（含当天）的数据")
     parts = ", ".join(
-        f"{p}={by_platform.get(p, 0)}" for p in PLATFORM_ORDER if p in by_platform or True
+        f"{p}={by_platform.get(p, 0)}" for p in PLATFORM_ORDER
     )
     print(f"各 AI 平台信源数: {parts}")
     unlinked = sum(1 for s in sources if not s["date"])
@@ -804,13 +942,48 @@ def print_summary(evals: list[dict], sources: list[dict], cutoff: str | None) ->
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="生成 AI 搜索表现分析数据看板 HTML（只读飞书）")
+    parser = argparse.ArgumentParser(description="生成 AI 搜索表现分析数据看板 HTML（只读飞书 / 企微）")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="输出 HTML 路径")
     parser.add_argument("--days", type=int, default=None, help="只统计最近 N 天（按数据最新日期回溯）")
     parser.add_argument("--v2", action="store_true", help="只读取 V2 四张业务表")
+    parser.add_argument("--read-source", choices=("feishu", "wecom"), default=None,
+                        help="数据源，覆盖 .env 的 READ_SOURCE")
     args = parser.parse_args()
 
     settings = get_settings()
+    read_source = args.read_source or settings.parse_read_source()
+
+    if read_source == "wecom":
+        from core.wecom_client import build_wecom_reader, load_field_map
+
+        fields_file = PROJECT_ROOT / settings.wecom_fields_file
+        reader = build_wecom_reader(
+            corpid=settings.wecom_corpid,
+            corpsecret=settings.wecom_corpsecret,
+            fields_file=fields_file,
+        )
+        if reader is None or not reader.is_configured():
+            print("企微读取源未配置完整（docid / sheet_by_role / corpid / secret）", file=sys.stderr)
+            return 1
+        entities, questions, monitors, sources = load_from_wecom(
+            reader, load_field_map(fields_file)
+        )
+        dataset = build_v2_dataset(entities, questions, monitors, sources)
+        dataset["v2_metrics"] = v2_metrics(dataset)
+        dataset["empty_message"] = (
+            "企微已就绪，尚无真实监测结果。" if not monitors and not sources else ""
+        )
+        html = render_v2_html(dataset)
+        out_path: Path = args.output
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(html, encoding="utf-8")
+        enabled = sum(bool((r.get("fields") or {}).get("启用状态")) for r in questions)
+        print(
+            f"V2 看板已生成（企微源）: questions={len(questions)}, enabled={enabled}, "
+            f"monitors={len(monitors)}, sources={len(sources)}\n输出: {out_path}"
+        )
+        return 0
+
     client = FeishuBitableClient(
         settings.feishu_app_id,
         settings.feishu_app_secret,
@@ -895,7 +1068,7 @@ def main() -> int:
 
     size_kb = out_path.stat().st_size / 1024
     mode = "内嵌 ECharts（离线可用）" if echarts_js else "CDN 回落（打开需联网）"
-    print(f"== 生成完成 ==")
+    print("== 生成完成 ==")
     print(f"输出文件: {out_path} ({size_kb:.1f} KB，ECharts {mode})")
     return 0 if all_pass else 2
 

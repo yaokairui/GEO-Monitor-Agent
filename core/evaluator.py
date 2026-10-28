@@ -10,8 +10,12 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
 from urllib.parse import urlparse
+
+
+def answer_body(text: str | None) -> str:
+    """去掉历史引用附录与候选检索附录，避免将来源标题当回答正文。"""
+    return re.split(r"【(?:引用|候选)信源】", text or "", maxsplit=1)[0].strip()
 
 
 class BrandExposure(str, Enum):
@@ -44,6 +48,18 @@ class SourceQuality(str, Enum):
 
 # 品牌词命中任一即可（英文部分忽略大小写）
 _BRAND_RE = re.compile(r"(美华康辰|mediste|赫璞|hepu|弘德堂)", re.IGNORECASE)
+_TARGET_BRANDS = {
+    "美华康辰": ("美华康辰", "mediste"),
+    "赫璞HEPU": ("赫璞", "hepu"),
+    "弘德堂": ("弘德堂",),
+}
+
+
+def _brand_pattern(brand: str | None) -> re.Pattern:
+    if not brand:
+        return _BRAND_RE
+    names = _TARGET_BRANDS.get(brand, (brand,))
+    return re.compile("|".join(re.escape(name) for name in names), re.IGNORECASE)
 
 # 错误英文拼写：HERBS / HERPU / HERBES 等（按词边界匹配，避免误伤普通词）
 _SPELL_ERR_RE = re.compile(r"\b(HERBS|HERPU|HERBES|HEPUS)\b", re.IGNORECASE)
@@ -88,7 +104,7 @@ def _iter_lines(text: str):
             yield line, None
 
 
-def evaluate_brand_exposure(text: Optional[str]) -> BrandExposure:
+def evaluate_brand_exposure(text: str | None, brand: str | None = None) -> BrandExposure:
     """判定品牌在 AI 回答中的露出等级。
 
     规则（按优先级从高到低）：
@@ -98,11 +114,13 @@ def evaluate_brand_exposure(text: Optional[str]) -> BrandExposure:
     4. 未提及：未命中任何品牌关键词。
     均未命中推荐证据但出现过品牌时，保守判为「仅背景提及」。
     """
-    if not text or not _BRAND_RE.search(text):
+    text = answer_body(text)
+    target_re = _brand_pattern(brand)
+    if not text or not target_re.search(text):
         return BrandExposure.NOT_MENTIONED
 
     lines = list(_iter_lines(text))
-    mention_lines = [(line, idx) for line, idx in lines if _BRAND_RE.search(line)]
+    mention_lines = [(line, idx) for line, idx in lines if target_re.search(line)]
     total_len = max(len(text), 1)
 
     # 1) 清单首位：任一列表块的第一个条目含品牌
@@ -112,7 +130,7 @@ def evaluate_brand_exposure(text: Optional[str]) -> BrandExposure:
         if idx is not None:
             if not prev_is_list:
                 block_first_seen = True  # 新列表块的第一个条目
-            if block_first_seen and _BRAND_RE.search(line):
+            if block_first_seen and target_re.search(line):
                 return BrandExposure.FIRST_RECOMMEND
             block_first_seen = False
         else:
@@ -122,7 +140,7 @@ def evaluate_brand_exposure(text: Optional[str]) -> BrandExposure:
     # 2) 回答以品牌词开头（前 2 字符内）直接点名 + 首句含推荐语 → 视同首位推荐
     stripped = text.lstrip()
     head_sentence = _SENTENCE_SPLIT_RE.split(stripped)[0]
-    if stripped.find(_BRAND_RE.search(stripped).group(1)) <= 2 and _RECOMMEND_RE.search(head_sentence):
+    if stripped.find(target_re.search(stripped).group(0)) <= 2 and _RECOMMEND_RE.search(head_sentence):
         return BrandExposure.FIRST_RECOMMEND
 
     # 3) 清单第 2 位及以后
@@ -131,12 +149,12 @@ def evaluate_brand_exposure(text: Optional[str]) -> BrandExposure:
 
     # 4) 正文明确推荐（与推荐语同句）
     for sentence in _SENTENCE_SPLIT_RE.split(text):
-        if _BRAND_RE.search(sentence) and _RECOMMEND_RE.search(sentence):
+        if target_re.search(sentence) and _RECOMMEND_RE.search(sentence):
             return BrandExposure.RECOMMENDED
 
     # 5) 结尾 30% 或伴随背景提示语
     tail_start = total_len * 0.7
-    only_in_tail = all(text.find(m.group(1)) >= tail_start for m in (_BRAND_RE.search(l) for l, _ in mention_lines))
+    only_in_tail = all(text.find(m.group(0)) >= tail_start for m in (target_re.search(l) for l, _ in mention_lines))
     has_bg_cue = any(_BACKGROUND_RE.search(line) for line, _ in mention_lines)
     if only_in_tail or has_bg_cue:
         return BrandExposure.BACKGROUND
@@ -146,19 +164,21 @@ def evaluate_brand_exposure(text: Optional[str]) -> BrandExposure:
 
 # ---------------------------------------------------------------- 实体认知质检
 
-def evaluate_entity_qc(text: Optional[str]) -> EntityQC:
+def evaluate_entity_qc(text: str | None, brand: str | None = None) -> EntityQC:
     """质检 AI 对品牌实体的认知是否准确。
 
     优先级：英文拼写错误 > 误判为代工厂/OEM > 准确识别 > 其他。
     OEM / 准确认知均要求关键词与品牌词同句出现，避免全篇误伤。
     """
+    text = answer_body(text)
     if not text:
         return EntityQC.OTHER
 
-    if _SPELL_ERR_RE.search(text):
+    if _SPELL_ERR_RE.search(text) and (not brand or brand == "赫璞HEPU"):
         return EntityQC.SPELL_ERROR
 
-    sentences = [s for s in _SENTENCE_SPLIT_RE.split(text) if _BRAND_RE.search(s)]
+    target_re = _brand_pattern(brand)
+    sentences = [s for s in _SENTENCE_SPLIT_RE.split(text) if target_re.search(s)]
     if any(_OEM_RE.search(s) for s in sentences):
         return EntityQC.OEM_MISJUDGE
     if any(_ACCURATE_RE.search(s) for s in sentences):
@@ -244,7 +264,7 @@ def classify_platform(url: str) -> str:
 
 
 def assess_source_quality(platform: str) -> str:
-    """按信源平台给出质量分级（高/中/低）。"""
+    """按域名所属平台给出启发式分级；未访问网页，也不验证事实或权威性。"""
     return _QUALITY_MAP.get(platform, SourceQuality.LOW).value
 
 
@@ -257,6 +277,8 @@ class SourceRef:
     title: str
     quote: str
     quality: str
+    kind: str = "body_link"
+    quality_basis: str = "domain_heuristic"
 
 
 _MD_LINK_RE = re.compile(r"\[([^\]\n]{1,120})]\((https?://[^)\s]+)\)")
@@ -271,7 +293,7 @@ def _make_quote(clean_text: str, pos: int, url_len: int) -> str:
     return re.sub(r"\s+", " ", snippet).strip()[:160]
 
 
-def extract_sources(text: Optional[str]) -> list[SourceRef]:
+def extract_sources(text: str | None) -> list[SourceRef]:
     """从 AI 回答中提取全部信源 URL，归一化、去重并附上下文摘要。"""
     if not text:
         return []
@@ -292,7 +314,7 @@ def extract_sources(text: Optional[str]) -> list[SourceRef]:
                 url=url,
                 platform=classify_platform(url),
                 title=m.group(1).strip(),
-                quote="",
+                quote=_make_quote(text, m.start(), len(m.group(0))),
                 quality="",
             )
         )
@@ -306,11 +328,22 @@ def extract_sources(text: Optional[str]) -> list[SourceRef]:
             SourceRef(url=url, platform=classify_platform(url), title="", quote="", quality="")
         )
 
+    # 页面附录保留来源层级；历史「引用信源」未证明引用关系，归为 unknown。
+    candidate_at = text.find("【候选信源】")
+    legacy_at = text.find("【引用信源】")
+    for src in sources:
+        pos = text.find(src.url)
+        if candidate_at >= 0 and pos > candidate_at:
+            src.kind = "candidate"
+        elif legacy_at >= 0 and pos > legacy_at:
+            src.kind = "unknown"
+
     # 统一补全引用片段（基于去除 markdown 语法的文本）
     plain = _MD_LINK_RE.sub(" ", text)
     for src in sources:
         pos = plain.find(src.url)
-        src.quote = _make_quote(plain, pos, len(src.url)) if pos >= 0 else ""
+        if pos >= 0:
+            src.quote = _make_quote(plain, pos, len(src.url))
         src.quality = assess_source_quality(src.platform)
     return sources
 
@@ -318,11 +351,11 @@ def extract_sources(text: Optional[str]) -> list[SourceRef]:
 def summarize_sources(sources: list[SourceRef]) -> str:
     """生成「信源摘要」：信源总数、平台分布与高质量信源数。"""
     if not sources:
-        return "未识别到引用信源"
+        return "未识别到信源链接"
     counter = Counter(s.platform for s in sources)
     parts = [f"{name}×{count}" for name, count in counter.most_common()]
     high = sum(1 for s in sources if s.quality == SourceQuality.HIGH.value)
-    return f"共{len(sources)}个信源（{'、'.join(parts)}），其中高质量信源{high}个"
+    return f"共{len(sources)}个信源（{'、'.join(parts)}），其中域名启发式高分{high}个（未验证内容）"
 
 
 # ---------------------------------------------------------------- 评估得分
@@ -348,7 +381,7 @@ def evaluate_score(exposure: str, entity_qc: str, source_count: int) -> int:
 
 # ---------------------------------------------------------------- 调度参数解析
 
-def parse_dispatch_params(raw: Optional[str]) -> dict[str, Optional[int]]:
+def parse_dispatch_params(raw: str | None) -> dict[str, int | None]:
     """解析词库表「调度参数」自由文本，如「调度间隔30分钟，并发数5」。
 
     Returns:

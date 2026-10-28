@@ -8,9 +8,9 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from typing import Optional
 
 from loguru import logger
 from rich.console import Console
@@ -19,7 +19,10 @@ from rich.table import Table
 from collectors import SUPPORTED_PLATFORMS
 from collectors.base import BaseCollector
 from config.settings import Settings
+from core.base_v2_migration import extract_relation_ids
+from core.cellvalue import cell_bool, cell_text, cell_text_list
 from core.evaluator import (
+    answer_body,
     evaluate_brand_exposure,
     evaluate_entity_qc,
     evaluate_score,
@@ -32,13 +35,11 @@ from core.schema import (
     BRAND_HIT_ENTITY_QC,
     BRAND_HIT_EXPOSURE,
     WRITE_STATUS_OPTIONS,
+    PromptFields,
     RecordFields,
     SourceFields,
-    PromptFields,
     TableSchema,
 )
-from core.base_v2_migration import extract_relation_ids
-
 
 V2_ENTITY_KEYWORDS = {
     "赫璞HEPU": ("赫璞", "hepu"),
@@ -51,7 +52,7 @@ def v2_discovery_flags(question: str, answer: str, entity: str) -> tuple[bool, b
     """Return (unbranded_question, spontaneous_discovery) for one V2 monitor."""
     keywords = V2_ENTITY_KEYWORDS.get(entity, (entity,))
     question_text = question or ""
-    answer_text = answer or ""
+    answer_text = answer_body(answer)
     unbranded = not any(k.casefold() in question_text.casefold() for k in keywords)
     spontaneous = unbranded and any(k.casefold() in answer_text.casefold() for k in keywords)
     return unbranded, spontaneous
@@ -79,8 +80,8 @@ class PromptRecord:
     enabled: bool = False
     deep_mode: bool = False      # 开启深度思考
     web_search: bool = True      # 开启联网搜索（决定是否有引用信源）
-    interval_minutes: Optional[int] = None
-    concurrency: Optional[int] = None
+    interval_minutes: int | None = None
+    concurrency: int | None = None
     code: str = ""  # 词库编号（仅用于展示）
     entity_ids: list[str] = field(default_factory=list)
 
@@ -109,15 +110,17 @@ class GeoMonitorPipeline:
         settings: Settings,
         client: FeishuBitableClient,
         collectors: dict[str, BaseCollector],
-        console: Optional[Console] = None,
+        console: Console | None = None,
         dry_run: bool = False,
-        schema: Optional[TableSchema] = None,
+        schema: TableSchema | None = None,
+        capture_observer: Callable | None = None,
     ):
         self.settings = settings
         self.client = client
         self.collectors = collectors
         self.console = console or Console()
         self.dry_run = dry_run
+        self.capture_observer = capture_observer
         # 允许不传 schema（旧测试/脚本直用），此时用默认契约
         self.schema = schema or TableSchema()
         self.f: PromptFields = self.schema.prompt
@@ -128,32 +131,59 @@ class GeoMonitorPipeline:
 
     def fetch_prompts(
         self,
-        platform: Optional[str] = None,
-        brand: Optional[str] = None,
-        limit: Optional[int] = None,
-        prompt_record_id: Optional[str] = None,
+        platform: str | None = None,
+        brand: str | None = None,
+        scene: str | None = None,
+        limit: int | None = None,
+        prompt_record_id: str | None = None,
     ) -> list[PromptRecord]:
-        """拉取评测词库，按启用状态与过滤条件筛选。"""
+        """拉取评测词库，按启用状态与过滤条件筛选。
+
+        过滤分两层：
+        1. 能下推的下推——企微源用 filter_spec 让服务端只返回命中行；
+        2. 下推不了或飞书源（只能拉全量）时，本地按同样规则再筛一遍。
+
+        两条路径的判定规则必须完全一致，所以本地筛选不能删，只能当兜底。
+        """
         f = self.f
+        table = self.schema.table_prompt or self.settings.feishu_prompt_table_id
+        # 服务端过滤：只有企微源会返回非 None
+        server_filter = getattr(self.client, "prompt_filter_spec", None)
+        filter_spec = (
+            server_filter(f, brand=brand, scene=scene, platform=platform)
+            if callable(server_filter)
+            else None
+        )
+        if filter_spec:
+            logger.debug(f"[pipeline] 词库过滤下推到服务端: {filter_spec}")
+
         prompts: list[PromptRecord] = []
-        for item in self.client.list_records(self.schema.table_prompt
-                                             or self.settings.feishu_prompt_table_id):
+        for item in self.client.list_records(table, filter_spec=filter_spec):
             fields = item.get("fields") or {}
             record = PromptRecord(
                 record_id=item["record_id"],
-                prompt=str(fields.get(f.prompt) or "").strip(),
-                brand=str(fields.get(f.brand) or "").strip(),
-                scene=str(fields.get(f.scene) or "").strip(),
-                platforms=[str(p) for p in (fields.get(f.platforms) or [])],
-                enabled=bool(fields.get(f.enabled)),
-                deep_mode=bool(fields.get(f.deep_mode)),
-                web_search=bool(fields.get(f.web_search, True)),
-                code=str(fields.get(f.code) or ""),
-                entity_ids=sorted(extract_relation_ids(fields.get("企业"))) if f.prompt == "用户问题" else [],
+                # 企微读回是 CellValue（[{"type":"text","text":...}]），
+                # 飞书读回是原生值，统一用 cell_text 解包并去空白
+                prompt=cell_text(fields.get(f.prompt)),
+                brand=cell_text(fields.get(f.brand)),
+                scene=cell_text(fields.get(f.scene)),
+                platforms=cell_text_list(fields.get(f.platforms)),
+                # 企微布尔是单选文本 "0"/"1"，bool("0") 为 True，必须显式转换
+                enabled=cell_bool(fields.get(f.enabled)),
+                deep_mode=cell_bool(fields.get(f.deep_mode)),
+                web_search=cell_bool(fields.get(f.web_search, True)),
+                code=cell_text(fields.get(f.code)),
+                entity_ids=self._entity_ids(fields) if f.prompt == "用户问题" else [],
             )
-            params = parse_dispatch_params(str(fields.get(f.dispatch_params) or ""))
+            params = parse_dispatch_params(cell_text(fields.get(f.dispatch_params)))
             record.interval_minutes = params["interval_minutes"]
             record.concurrency = params["concurrency"]
+
+            # 双写模式下登记「飞书词库 record_id → 问题编号/品牌」，
+            # 供企微侧把关联 ID 翻译成单选业务编号（企微关联字段写不进去）。
+            register = getattr(self.client, "register_prompt", None)
+            if callable(register):
+                register(item["record_id"], record.code, record.brand, record.entity_ids)
 
             if prompt_record_id and item["record_id"] != prompt_record_id:
                 continue
@@ -163,6 +193,8 @@ class GeoMonitorPipeline:
                 continue
             if brand and record.brand != brand:
                 continue
+            if scene and record.scene != scene:
+                continue
             if platform and platform not in record.platforms:
                 continue
             prompts.append(record)
@@ -171,9 +203,23 @@ class GeoMonitorPipeline:
             prompts = prompts[:limit]
         return prompts
 
+    @staticmethod
+    def _entity_ids(fields: dict) -> list[str]:
+        """取「企业」关联 / 编号。
+
+        飞书是双向关联字段 → [{record_ids: [...], text: "ENT-0001"}]；
+        企微写不进关联，改成单选存 ENT-000x 文本，extract_relation_ids 取不到，
+        因此这里退化读展示文本，保证两种源的 entity_ids 语义一致。
+        """
+        ids = sorted(extract_relation_ids(fields.get("企业")))
+        if ids:
+            return ids
+        code = cell_text(fields.get("企业"))
+        return [code] if code else []
+
     # ------------------------------------------------------------ 单任务处理
 
-    def _collect(self, prompt: PromptRecord, platform: str) -> tuple[str, Optional[BaseCollector]]:
+    def _collect(self, prompt: PromptRecord, platform: str) -> tuple[str, BaseCollector | None]:
         """选择采集器；mock 采集器可顶替任意平台。返回 (提示信息, 采集器)。"""
         collector = self.collectors.get(platform)
         if collector:
@@ -208,10 +254,20 @@ class GeoMonitorPipeline:
             prompt.prompt, deep_mode=prompt.deep_mode, web_search=prompt.web_search
         )
         outcome.conversation_url = getattr(result, "conversation_url", "") or ""
+        # Durable consumers save the untouched capture before any remote I/O.
+        if self.capture_observer is not None:
+            self.capture_observer(prompt, platform, result)
+        capture_status = getattr(result, "capture_status", "completed")
+        if not (getattr(result, "body_answer", None) or result.answer or "").strip():
+            raise RuntimeError("平台没有返回可用回答，请检查登录状态、发送结果或重试")
+        if capture_status != "completed":
+            outcome.status = "partial" if capture_status == "partial" else "failed"
+            outcome.message = getattr(result, "capture_error", "") or "回答采集未完整完成"
+            return outcome
 
         # 2) 质检评估
-        exposure = evaluate_brand_exposure(result.answer)
-        entity_qc = evaluate_entity_qc(result.answer)
+        exposure = evaluate_brand_exposure(result.answer, prompt.brand)
+        entity_qc = evaluate_entity_qc(result.answer, prompt.brand)
         sources = extract_sources(result.answer)
         summary = summarize_sources(sources)
         score = evaluate_score(exposure.value, entity_qc.value, len(sources))
@@ -241,6 +297,9 @@ class GeoMonitorPipeline:
             rf.entity_qc: entity_qc.value,
             rf.summary: summary,
         }
+        record_code = getattr(result, "sync_record_code", "")
+        if record_code:
+            record_fields["监测编号"] = record_code
         if rf.link_prompt == "用户问题":
             record_fields["企业"] = self.client.link_field(prompt.entity_ids)
             record_fields["信源数量"] = len(sources)
@@ -255,10 +314,20 @@ class GeoMonitorPipeline:
             urls_field = self.client.multi_url_field(brand_hit_urls)
             if urls_field:
                 record_fields[rf.brand_source_urls] = urls_field
-        record_id = self.client.create_record(
-            self.schema.table_record or self.settings.feishu_record_table_id,
-            record_fields,
-        )
+        record_table = self.schema.table_record or self.settings.feishu_record_table_id
+        retry_existing = bool(getattr(result, "sync_retry_existing", False)) and record_code
+        existing_id = ""
+        writer = getattr(self.client, "wecom", None)
+        if retry_existing:
+            finder = getattr(writer, "find_record_id", None)
+            if not callable(finder):
+                raise RuntimeError("当前企微写入端不支持安全补同步")
+            existing_id = finder(record_code)
+        if existing_id:
+            self.client.update_record(record_table, record_code, record_fields)
+            record_id = record_code
+        else:
+            record_id = self.client.create_record(record_table, record_fields)
         outcome.record_id = record_id
 
         # 4) 携带 record_id 批量写入信源明细表；
@@ -277,6 +346,16 @@ class GeoMonitorPipeline:
             }
             for s in sources
         ]
+        source_codes = list(getattr(result, "sync_source_codes", []) or [])
+        for index, row in enumerate(source_rows):
+            if index < len(source_codes):
+                row["明细编号"] = source_codes[index]
+        if retry_existing and source_codes:
+            finder = getattr(writer, "find_source_codes", None)
+            if not callable(finder):
+                raise RuntimeError("当前企微写入端不支持信源明细幂等补同步")
+            present = finder(source_codes)
+            source_rows = [row for row in source_rows if row.get("明细编号") not in present]
         try:
             self.client.batch_create_records(
                 self.schema.table_source or self.settings.feishu_source_table_id, source_rows
@@ -307,15 +386,16 @@ class GeoMonitorPipeline:
 
     def run(
         self,
-        platform: Optional[str] = None,
-        brand: Optional[str] = None,
-        limit: Optional[int] = None,
-        prompt_record_id: Optional[str] = None,
-        concurrency: Optional[int] = None,
+        platform: str | None = None,
+        brand: str | None = None,
+        scene: str | None = None,
+        limit: int | None = None,
+        prompt_record_id: str | None = None,
+        concurrency: int | None = None,
     ) -> list[JobOutcome]:
         """执行整轮评测，返回逐任务结果列表。"""
         prompts = self.fetch_prompts(
-            platform=platform, brand=brand, limit=limit, prompt_record_id=prompt_record_id
+            platform=platform, brand=brand, scene=scene, limit=limit, prompt_record_id=prompt_record_id
         )
         if not prompts:
             self.console.print("[yellow]词库中没有满足条件的启用记录，任务结束。[/yellow]")
@@ -396,7 +476,7 @@ class GeoMonitorPipeline:
         self.console.print("[bold cyan]正在清理各平台跑测对话…[/bold cyan]")
         try:
             reports = clean_all(platform_tasks, auto_clean_enabled=self.settings.auto_clean_chats)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate platform failures and preserve the run summary
             logger.warning(f"对话清理整体异常（不影响本轮结果）: {exc}")
             return
         for r in reports:
@@ -424,7 +504,7 @@ class GeoMonitorPipeline:
             logger.error(f"飞书写入失败: {exc}")
             self.console.print(f"  [red]✘[/red] [{platform}] 飞书写入失败: {exc}")
             return JobOutcome(prompt=prompt, platform=platform, status="failed", message=str(exc))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate platform failures and preserve the run summary
             logger.exception(f"任务执行异常: {prompt.record_id} / {platform}")
             self.console.print(f"  [red]✘[/red] [{platform}] 采集失败: {exc}")
             return JobOutcome(prompt=prompt, platform=platform, status="failed", message=str(exc))

@@ -109,10 +109,10 @@ WRITE_STATUS_OPTIONS = ("成功", "信源写入失败")
 # 评测词库表的单选/多选选项（预检时自动补建）
 BRAND_OPTIONS = ("美华康辰", "赫璞HEPU", "弘德堂")
 SCENE_OPTIONS = ("品牌认知", "产品信息", "活动促销")
-PROMPT_PLATFORM_OPTIONS = PLATFORMS + ("ChatGPT",)
-
-# 评估记录表 / 信源明细表的平台单选（表内已含 ChatGPT 等历史选项，只增不删）
-RECORD_PLATFORM_OPTIONS = PLATFORMS + ("ChatGPT",)
+# 平台选项统一以 PLATFORMS 为准：ChatGPT 未接入采集器，已从代码中移除。
+# 表内若残留 ChatGPT 历史选项不会被删除（预检只增不删），仅不再自动补建。
+PROMPT_PLATFORM_OPTIONS = PLATFORMS
+RECORD_PLATFORM_OPTIONS = PLATFORMS
 SOURCE_AI_PLATFORM_OPTIONS = PLATFORMS
 
 # ---------------------------------------------------------------- 配置表定义

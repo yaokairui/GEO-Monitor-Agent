@@ -1,0 +1,87 @@
+{
+ "_comment": "企微智能表格字段映射。docid/字段 ID 指向「应用自建」的文档（成员创建的文档应用读不到，会报 301085）。只存字段 ID，不含 URL / key。",
+ "doc_name": "美华康辰&赫璞HEPU品牌GEO与AI搜索优化监控系统",
+ "docid": "dck1tnYNpJILNydzvOd9sck0_JvP0EOJ7D-maCwkR_JcUI8plo9vCgaeOaLaTRupo3JoOZHOAParSV9SyFRry5_w",
+ "url": "",
+ "_docid_note": "2026-10 迁移：旧文档 s3_AGYAYngEAG0CN7a6rY6dkRT61sd93_a 是成员创建的，应用侧恒报 301085；已全量迁移到应用自建文档，行数/列非空数均对齐。",
+ "record_sheet": "AI GEO监测库",
+ "source_sheet": "AI GEO监测信源明细",
+ "_sheet_by_role_comment": "读取源用：业务角色 -> 企微子表 sheet_id。get_records 只认 sheet_id，不认表名；角色到飞书 table_id 的映射在运行时由 schema / .env 反查。",
+ "sheet_by_role": {
+  "PROMPT": "5gsE2h",
+  "RECORD": "ZSTpgM",
+  "SOURCE": "epR4td",
+  "ENTITY": "u9KGmj",
+  "CONTENT": "lPHzIh"
+ },
+ "sheet_by_title": {
+  "企业知识库": "u9KGmj",
+  "用户问题库": "5gsE2h",
+  "AI GEO监测库": "ZSTpgM",
+  "AI GEO监测信源明细": "epR4td",
+  "内容库": "lPHzIh",
+  "发布记录": "uMoCVK",
+  "商业转化记录": "lIW0YX",
+  "每日GEO得分": "hjxZOU"
+ },
+ "record_fields": {
+  "监测编号": "fMovNE",
+  "监测时间": "f5ZOkR",
+  "AI平台": "f21PPg",
+  "AI回答内容": "f5J8SV",
+  "评估得分": "foiopv",
+  "品牌露出状态": "fnYzjW",
+  "实体认知质检": "fUGhYv",
+  "信源摘要": "fhT8M9",
+  "命中品牌信源网址": "f0vS4q",
+  "旧评估编号": "fCRYUN",
+  "来源旧记录ID": "fTMWcu",
+  "信源数量": "f39VM1",
+  "写入状态": "fiP5J5",
+  "迁移批次": "f4BuMr",
+  "用户问题": "fYLqIo",
+  "企业": "fItnJb",
+  "商业转化": "f2z6kX",
+  "无品牌问题": "fNSmr1",
+  "自然发现": "fjoq1O",
+  "自然发现率值": "f8wEEO",
+  "正向露出率值": "fWzsvW",
+  "首位推荐率值": "fEqy3S",
+  "未提及率值": "fY0alu",
+  "实体异常率值": "fSxMDz"
+ },
+ "source_fields": {
+  "明细编号": "f5tcZa",
+  "抓取AI平台": "fb4ebF",
+  "信源平台名称": "feoAma",
+  "信源标题": "fVv6PR",
+  "信源链接": "fMTbsU",
+  "信源质量": "fAv3hM",
+  "引用内容": "fmW6TO",
+  "旧信源编号": "fAajV0",
+  "来源旧记录ID": "fWwGdI",
+  "URL规范化值": "f8vFIy",
+  "迁移批次": "fLFPqQ",
+  "AI GEO监测": "fF1onP",
+  "匹配自有内容": "fkYs4Y",
+  "标记人": "fGjaUY"
+ },
+ "_notes": {
+  "不可写字段": "旧表的关联字段（关联用户问题_跳转 / 关联企业_跳转 / 关联信源明细_跳转）已在新表结构里剔除，链路改为单选业务键：用户问题=问题编号、企业=实体编号、信源明细=监测编号。",
+  "用户问题": "企微侧是单选，选项为「问题编号」(Q-00xx)，不是问题正文；新增词库后需同步新增选项。",
+  "企业": "企微侧是单选，选项为「实体编号」(ENT-000x)。",
+  "无品牌问题/自然发现": "企微侧是单选，取值 '0'/'1'，不是复选。",
+  "信源链接/命中品牌信源网址": "企微侧是纯文本，写 URL 字符串（多个用换行分隔）。",
+  "写入格式": "官方 add_records 的 CellValue：文本必须 [{\"type\":\"text\",\"text\":...}]，纯字符串会静默丢值；日期必须是毫秒时间戳字符串，传数字或 'yyyy-mm-dd hh:mm:ss' 也会静默丢值（errcode 仍为 0）。"
+ },
+ "entity_by_brand": {
+  "美华康辰": "ENT-0001",
+  "赫璞HEPU": "ENT-0002",
+  "弘德堂": "ENT-0003"
+ },
+ "entity_by_feishu_record_id": {},
+ "seq_start": {
+  "monitor": 188,
+  "source": 2073
+ }
+}

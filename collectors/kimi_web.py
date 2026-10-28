@@ -14,9 +14,14 @@ from __future__ import annotations
 
 import time
 
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Page
 
-from collectors.web_base import _MAX_WAIT_SECONDS, _POLL_SECONDS, WebCollector
+from collectors.web_base import (
+    _MAX_WAIT_SECONDS,
+    _POLL_SECONDS,
+    PartialCaptureError,
+    WebCollector,
+)
 
 
 class KimiWebCollector(WebCollector):
@@ -84,7 +89,7 @@ class KimiWebCollector(WebCollector):
             else:
                 last, stable_since = text, None
             page.wait_for_timeout(int(_POLL_SECONDS * 1000))
-        return last
+        raise PartialCaptureError(last)
 
     def _extract_last(self, page: Page) -> tuple[str, list[tuple[str, str]]]:
         node = self._answer_locator(page)

@@ -12,11 +12,18 @@
 
 from __future__ import annotations
 
+import logging
 import time
 
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
-from collectors.web_base import _MAX_WAIT_SECONDS, _POLL_SECONDS, WebCollector
+from collectors.web_base import (
+    _MAX_WAIT_SECONDS,
+    _POLL_SECONDS,
+    PartialCaptureError,
+    WebCollector,
+)
 
 
 class YuanbaoWebCollector(WebCollector):
@@ -75,8 +82,8 @@ class YuanbaoWebCollector(WebCollector):
             if btn.count() > 0:
                 btn.click()
                 page.wait_for_timeout(2_000)
-        except Exception:
-            pass
+        except PlaywrightError as exc:
+            logging.getLogger(__name__).warning("无法展开元宝参考来源面板: %s", exc)
 
     def _extract_reference_cards(self, page: Page, links: list[tuple[str, str]]) -> list[tuple[str, str]]:
         """抓取引用侧栏卡片（URL 在 data-url、标题在卡内 h4），与正文链接合并去重。"""
@@ -111,7 +118,7 @@ class YuanbaoWebCollector(WebCollector):
             else:
                 last, stable_since = text, None
             page.wait_for_timeout(int(_POLL_SECONDS * 1000))
-        return last
+        raise PartialCaptureError(last)
 
     def _extract_last(self, page: Page) -> tuple[str, list[tuple[str, str]]]:
         nodes = page.locator(self.ANSWER)

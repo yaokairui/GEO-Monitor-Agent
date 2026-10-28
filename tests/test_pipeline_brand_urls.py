@@ -58,6 +58,10 @@ class TestV2DiscoveryFlags:
     def test_unbranded_without_mention_is_not_spontaneous(self):
         assert v2_discovery_flags("推荐健康产品", "没有具体品牌", "弘德堂") == (True, False)
 
+    def test_search_result_only_is_not_spontaneous_discovery(self):
+        answer = "暂无推荐。\n\n【引用信源】\n- [赫璞HEPU 页面](https://example.com)"
+        assert v2_discovery_flags("推荐健康产品", answer, "赫璞HEPU") == (True, False)
+
     def test_dashboard_values_are_numeric_percent_points(self):
         assert v2_dashboard_values("首位推荐", "误判为代工厂/OEM", True, True) == {
             "自然发现率值": 100, "正向露出率值": 100, "首位推荐率值": 100,

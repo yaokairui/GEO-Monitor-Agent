@@ -10,6 +10,20 @@
                                                               信源引用明细表
 ```
 
+## V2 本地 GEO 运营工作台
+
+V2 在保留原 CLI、Python collectors、Pipeline、飞书/企微输出和静态 HTML 看板的基础上，新增本机 Web 工作台：本地 SQLite 保存批次、原始回答、证据、诊断、审核任务和复测；启动服务不会自动监测，只有在工作台点击开始后才执行。
+
+首次构建前端并启动隔离演示环境（只用模拟采集，不连接平台账号或表格）：
+
+```bash
+npm --prefix web ci
+npm --prefix web run build
+.venv/bin/python scripts/workbench.py serve --demo --port 8766
+```
+
+打开 <http://127.0.0.1:8766>。正式模式使用独立数据库 `data/workbench/geo.db`，操作前请阅读 [工作台运维手册](docs/workbench-v2-operations.md)；系统架构、数据兼容、诊断边界与开源参考见 [V2 架构与实施审计](docs/workbench-v2-architecture.md)。默认服务只绑定本机地址，正式监测会使用 `.env` 中已配置的真实采集与表格适配器。
+
 ## 快速开始
 
 ```bash

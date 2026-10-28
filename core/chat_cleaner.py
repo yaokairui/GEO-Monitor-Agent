@@ -35,7 +35,7 @@ from urllib.parse import urlparse
 from loguru import logger
 from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
 
-from scripts.browser import CDP_URL
+from scripts.browser import attach_playwright
 from core.jev import NoulQuestion, THRESHOLDS, jev_evaluate
 
 # 单条对话删除动作的等待上限（秒）
@@ -445,7 +445,7 @@ def clean_platform(platform: str, prompts: list[str], urls: list[str] | None = N
 
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.connect_over_cdp(CDP_URL)
+            browser = attach_playwright(pw)
             context = browser.contexts[0]
             page = context.new_page()
             try:

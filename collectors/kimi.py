@@ -43,7 +43,7 @@ class KimiCollector(BaseCollector):
         # 绝不跨越整个网络请求，否则一次慢请求会拖死其他所有线程。
         try:
             answer = self._chat(messages, with_search=web_search)
-        except Exception as exc:
+        except Exception:
             if not web_search:
                 raise
             # 模型/接入点不支持内置搜索工具时降级为普通对话
@@ -76,7 +76,7 @@ class KimiCollector(BaseCollector):
         )
         try:
             return self._chat(history, with_search=True)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - 可选信源追问失败需保留主回答
             # 追问失败不影响主回答采集，记日志后降级为无信源
             logger.warning(f"[Kimi] 信源追问失败，本轮无信源数据: {exc}")
             return ""

@@ -28,6 +28,11 @@ NONE = BrandExposure.NOT_MENTIONED.value         # 未提及
 # ---------------------------------------------------------------- 品牌露出
 
 class TestBrandExposure:
+    def test_only_target_brand_counts(self):
+        answer = "推荐品牌：\n1. 赫璞HEPU\n2. 其他品牌"
+        assert evaluate_brand_exposure(answer, "美华康辰") == BrandExposure.NOT_MENTIONED
+        assert evaluate_brand_exposure(answer, "赫璞HEPU") == BrandExposure.FIRST_RECOMMEND
+
     def test_no_keyword(self):
         assert evaluate_brand_exposure("国内领先的护肤品品牌有很多，例如A品牌和B品牌。") == NONE
 
@@ -89,6 +94,15 @@ OTHER = EntityQC.OTHER.value
 
 
 class TestEntityQC:
+    def test_source_appendix_does_not_change_entity_assessment(self):
+        answer = "赫璞是美华康辰旗下品牌。\n\n【引用信源】\n- [HEPU OEM parts](https://example.com/oem)"
+        assert evaluate_entity_qc(answer, "赫璞HEPU") == EntityQC.ACCURATE
+
+    def test_only_target_entity_is_assessed(self):
+        answer = "赫璞是美华康辰旗下品牌。美华康辰提供代工服务。"
+        assert evaluate_entity_qc(answer, "赫璞HEPU") == EntityQC.ACCURATE
+        assert evaluate_entity_qc("赫璞是某集团旗下品牌。", "美华康辰") == EntityQC.OTHER
+
     def test_spelling_error_herbs(self):
         assert evaluate_entity_qc("HERBS 品牌来自美国。") == SPELL
 

@@ -13,9 +13,15 @@ from __future__ import annotations
 
 import time
 
-from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Page
 
-from collectors.web_base import _MAX_WAIT_SECONDS, _POLL_SECONDS, WebCollector
+from collectors.web_base import (
+    _MAX_WAIT_SECONDS,
+    _POLL_SECONDS,
+    PartialCaptureError,
+    WebCollector,
+)
 
 
 class DeepSeekWebCollector(WebCollector):
@@ -74,7 +80,7 @@ class DeepSeekWebCollector(WebCollector):
         try:
             panel = page.locator("text=搜索结果").first
             panel.wait_for(state="visible", timeout=8_000)
-        except Exception:
+        except PlaywrightError:
             return links
         seen = {u for u, _ in links}
         # 侧栏卡片：来源名 + 标题 + 摘要，外链在 a[href] 中
@@ -115,7 +121,7 @@ class DeepSeekWebCollector(WebCollector):
             else:
                 last, stable_since = text, None
             page.wait_for_timeout(int(_POLL_SECONDS * 1000))
-        return last
+        raise PartialCaptureError(last)
 
     def _extract_last(self, page: Page) -> tuple[str, list[tuple[str, str]]]:
         nodes = page.locator(self.ANSWER)
