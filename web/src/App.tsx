@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowUpRight,
@@ -12,9 +12,11 @@ import {
   MessageSquareText,
   Play,
   RefreshCw,
+  StopCircle,
   Sparkles,
   X,
   Globe2,
+  Split,
 } from "lucide-react";
 import { api, message, query } from "./api";
 import { Brands } from "./Brands";
@@ -22,7 +24,10 @@ import { ContentStrategy } from "./ContentStrategy";
 import { useResource } from "./hooks";
 import { IssueDetail, IssueGroupDetail, Issues } from "./Issues";
 import { MonitorDialog } from "./MonitorDialog";
+import { OptimizationUnits } from "./OptimizationUnits";
+import { GrowthOpportunities } from "./GrowthOpportunities";
 import { Overview } from "./Overview";
+import { StartupHelp } from "./StartupHelp";
 import { BatchDetail, BatchProgress, Records } from "./Records";
 import { TaskDetail, Tasks } from "./Tasks";
 import { WebsiteSEO } from "./WebsiteSEO";
@@ -32,10 +37,17 @@ const navigation = [
   { id: "overview", name: "首页", icon: House },
   { id: "records", name: "监测记录", icon: Clock3 },
   { id: "issues", name: "问题与建议", icon: MessageSquareText },
+  { id: "growth", name: "增长机会", icon: Sparkles },
   { id: "tasks", name: "任务管理", icon: CheckSquare2 },
+  { id: "units", name: "优化单元", icon: Split },
   { id: "brands", name: "品牌资料", icon: FolderOpen },
   { id: "content", name: "内容策略", icon: Sparkles },
-  { id: "website-seo", name: "官网 SEO / GEO", icon: Globe2, group: "官网优化" },
+  {
+    id: "website-seo",
+    name: "官网 SEO / GEO",
+    icon: Globe2,
+    group: "官网优化",
+  },
 ];
 const validPage = (p: string) =>
   navigation.some((n) => n.id === p) ? p : "overview";
@@ -49,9 +61,12 @@ export default function App() {
   const [task, setTask] = useState("");
   const [batchDetail, setBatchDetail] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeNavigationRef = useRef<HTMLButtonElement>(null);
   const [toast, setToast] = useState("");
   const [batch, setBatch] = useState<Batch | null>(null);
   const [pollError, setPollError] = useState("");
+  const [stopRequested, setStopRequested] = useState(false);
   const brandsResource = useResource<Brand[]>("/brands");
   const health = useResource<{ demo: boolean; worker_alive: boolean }>(
     "/health",
@@ -75,6 +90,34 @@ export default function App() {
     return () => window.removeEventListener("hashchange", listener);
   }, []);
   useEffect(() => {
+    const viewport = window.matchMedia("(max-width: 760px)");
+    const closeOnDesktop = () => {
+      if (!viewport.matches) setMobileOpen(false);
+    };
+    viewport.addEventListener("change", closeOnDesktop);
+    return () => viewport.removeEventListener("change", closeOnDesktop);
+  }, []);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const trigger = menuButtonRef.current;
+    closeNavigationRef.current?.focus();
+    const dismiss = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector("dialog[open]")
+      ) {
+        event.preventDefault();
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => {
+      window.removeEventListener("keydown", dismiss);
+      if (trigger?.getClientRects().length) trigger.focus();
+    };
+  }, [mobileOpen]);
+  useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 6000);
     return () => clearTimeout(timer);
@@ -97,6 +140,28 @@ export default function App() {
   }, []);
   const batchId = batch?.id;
   const running = !!batch && ["queued", "running"].includes(batch.status);
+  useEffect(() => {
+    setStopRequested(false);
+  }, [batchId]);
+  async function stopMonitoring() {
+    if (!batchId || stopRequested) return;
+    setStopRequested(true);
+    try {
+      const next = await api<Batch>(
+        `/batches/${encodeURIComponent(batchId)}/interrupt`,
+        {},
+      );
+      setBatch(next);
+      setToast(
+        next.status === "interrupted"
+          ? "监测已停止，尚未执行的任务已取消"
+          : "已请求停止；当前平台请求结束后将停止后续任务",
+      );
+    } catch (e) {
+      setStopRequested(false);
+      setToast(`停止监测失败：${message(e)}`);
+    }
+  }
   useEffect(() => {
     if (!batchId || !running) return;
     let active = true;
@@ -130,7 +195,10 @@ export default function App() {
   }, [batchId, running]);
   return (
     <div className="app">
-      <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`}>
+      <aside
+        id="primary-navigation"
+        className={`sidebar ${mobileOpen ? "mobile-open" : ""}`}
+      >
         <a
           href="#overview"
           className="logo"
@@ -145,6 +213,7 @@ export default function App() {
           </span>
         </a>
         <button
+          ref={closeNavigationRef}
           className="mobile-close icon-button"
           onClick={() => setMobileOpen(false)}
           aria-label="关闭导航"
@@ -187,8 +256,11 @@ export default function App() {
       <div className="workspace">
         <header className="topbar">
           <button
+            ref={menuButtonRef}
             className="icon-button mobile-menu"
             aria-label="打开导航"
+            aria-controls="primary-navigation"
+            aria-expanded={mobileOpen}
             onClick={() => setMobileOpen(true)}
           >
             <Menu size={21} />
@@ -228,14 +300,27 @@ export default function App() {
               <small>{date(overview.data?.last_monitored_at)}</small>
             </span>
           </div>
-          <button
-            className="button primary start-monitor"
-            disabled={!brands.length || running}
-            onClick={() => setMonitor(true)}
-          >
-            <Play size={16} fill="currentColor" />
-            {running ? "监测进行中" : "开始监测"}
-          </button>
+          {running ? (
+            <button
+              className="button danger start-monitor stop-monitor"
+              disabled={stopRequested}
+              onClick={stopMonitoring}
+              aria-label="停止当前监测"
+              title="停止当前监测"
+            >
+              <StopCircle size={16} />
+              {stopRequested ? "正在停止…" : "停止监测"}
+            </button>
+          ) : (
+            <button
+              className="button primary start-monitor"
+              disabled={!brands.length}
+              onClick={() => setMonitor(true)}
+            >
+              <Play size={16} fill="currentColor" />
+              开始监测
+            </button>
+          )}
         </header>
         <main id="main-content" className="content">
           {health.data?.demo && (
@@ -248,11 +333,11 @@ export default function App() {
           {health.data && !health.data.worker_alive && (
             <div className="notice warning">
               <Activity size={18} />
-              <span>
+              <div className="worker-notice-body">
                 <strong>执行器离线</strong> ·
-                监测任务会排队等待。请按启动说明启动独立
-                worker，或重新运行完整工作台服务。
-              </span>
+                新建监测会排队等待，恢复执行器后才能开始采集。
+                <StartupHelp topic="worker" demo={health.data.demo} />
+              </div>
             </div>
           )}
           {health.error && (
@@ -275,6 +360,7 @@ export default function App() {
             <>
               {page === "overview" && (
                 <Overview
+                  demo={health.data?.demo}
                   brandId={brandId}
                   brands={brands}
                   refresh={refresh}
@@ -282,6 +368,7 @@ export default function App() {
                   onIssue={setIssue}
                   onIssueGroup={setIssueGroup}
                   onMonitor={() => setMonitor(true)}
+                  onSelectBrand={setBrandId}
                   onBatch={setBatchDetail}
                 />
               )}{" "}
@@ -304,12 +391,28 @@ export default function App() {
                   notify={notify}
                 />
               )}{" "}
-              {page === "tasks" && (
+              {page === "growth" && (
+                <GrowthOpportunities
+                  brandId={brandId}
+                  brands={brands}
+                  refresh={refresh}
+                  onRefresh={reload}
+                  notify={notify}
+                  onSelectBrand={setBrandId}
+                />
+              )} {page === "tasks" && (
                 <Tasks
                   brandId={brandId}
                   brands={brands}
                   refresh={refresh}
                   onDetail={setTask}
+                />
+              )}{" "}
+              {page === "units" && (
+                <OptimizationUnits
+                  brandId={brandId}
+                  brands={brands}
+                  notify={notify}
                 />
               )}{" "}
               {page === "brands" && (
@@ -336,7 +439,10 @@ export default function App() {
                 <WebsiteSEO
                   brandId={brandId}
                   brands={brands}
-                  onTask={(id) => { setTask(id); reload(); }}
+                  onTask={(id) => {
+                    setTask(id);
+                    reload();
+                  }}
                   notify={notify}
                 />
               )}
@@ -372,7 +478,10 @@ export default function App() {
           brandId={brandId}
           brands={brands}
           onClose={() => setIssue("")}
-          onBatch={(id) => { setIssue(""); setBatchDetail(id); }}
+          onBatch={(id) => {
+            setIssue("");
+            setBatchDetail(id);
+          }}
           onTask={(id) => {
             setIssue("");
             setTask(id);
@@ -386,7 +495,10 @@ export default function App() {
           brandId={brandId}
           brands={brands}
           onClose={() => setIssueGroup([])}
-          onIssue={(id) => { setIssueGroup([]); setIssue(id); }}
+          onIssue={(id) => {
+            setIssueGroup([]);
+            setIssue(id);
+          }}
         />
       )}
       {task && (

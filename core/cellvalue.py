@@ -87,6 +87,56 @@ def cell_bool(value: Any) -> bool:
     return bool(text)
 
 
+def cell_bool_strict(value: Any) -> bool:
+    """Prove an **explicitly present** ``is_mock`` value is exactly 0 or 1.
+
+    This is deliberately stricter than :func:`cell_bool`: a checkbox may treat
+    unknown text as truthy, but an environment identity marker must never be
+    guessed. In particular ``None``, ``""``, ``[]`` and ``{}`` are *not* valid
+    spellings of 0 - they are values whose environment cannot be proven, so
+    they raise ``ValueError`` and the whole import is refused before any write.
+    A multi-element list/tuple is rejected for the same reason: trusting only
+    the first element would let ``[0, 1]`` masquerade as formal data.
+
+    "Field missing" is a different case and is handled by the caller
+    (``environment.import_is_mock``); this function only ever sees a value that
+    was explicitly supplied. Accepting empty or ambiguous values here would
+    silently relabel an unproven record as formal data.
+    """
+    if isinstance(value, (list, tuple)):
+        if not value:
+            raise ValueError('is_mock 是空数组，无法证明环境身份')
+        if len(value) != 1:
+            # CellValue wrappers carry exactly one cell. More than one value
+            # cannot prove a single environment identity, whatever they are.
+            raise ValueError('is_mock 是多元素数组，无法证明唯一环境身份')
+        return cell_bool_strict(value[0])
+    if isinstance(value, dict):
+        if 'value' in value:
+            return cell_bool_strict(value['value'])
+        if 'text' in value:
+            return cell_bool_strict(value['text'])
+        raise ValueError('is_mock 是空对象，无法证明环境身份')
+    if value is None:
+        raise ValueError('is_mock 显式为 null，无法证明环境身份')
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if value == 0:
+            return False
+        if value == 1:
+            return True
+        raise ValueError('is_mock 必须是 0 或 1')
+    text = str(value).strip().lower()
+    if not text:
+        raise ValueError('is_mock 是空字符串，无法证明环境身份')
+    if text in ('1', 'true', 'yes', 'y', '是', 'on'):
+        return True
+    if text in ('0', 'false', 'no', 'n', '否', 'off'):
+        return False
+    raise ValueError(f'is_mock 取值无法判定为 0 或 1：{value!r}')
+
+
 def cell_number(value: Any) -> float | None:
     """把数值字段转成 float；不可解析或空值返回 None。"""
     if value is None or isinstance(value, bool):

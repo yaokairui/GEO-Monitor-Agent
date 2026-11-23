@@ -16,6 +16,12 @@ import type {
   MonitorPayload,
   Preflight,
 } from "./types";
+
+function localDateTimeValue(date: Date): string {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
 export function MonitorDialog({
   brands,
   onClose,
@@ -30,6 +36,7 @@ export function MonitorDialog({
   const [platforms, setPlatforms] = useState<string[]>([]);
   const [scene, setScene] = useState("");
   const [mode, setMode] = useState("web");
+  const [windowEndAt, setWindowEndAt] = useState("");
   const [syncRemoteOverride, setSyncRemoteOverride] = useState<boolean | null>(null);
   const [preflight, setPreflight] = useState<Preflight | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +66,7 @@ export function MonitorDialog({
     ...(scene ? { scene } : {}),
     mode,
     sync_remote: syncRemote,
+    ...(windowEndAt ? { window_end_at: new Date(windowEndAt).toISOString() } : {}),
   };
   const invalid =
     !brandIds.length || !platforms.length || !cap || !cap.questions_count;
@@ -68,7 +76,9 @@ export function MonitorDialog({
     setBusy(true);
     setError("");
     try {
-      setPreflight(await api<Preflight>("/monitor/preflight", payload));
+      const preflightPayload = { ...payload };
+      delete preflightPayload.window_end_at;
+      setPreflight(await api<Preflight>("/monitor/preflight", preflightPayload));
     } catch (e) {
       setError(message(e));
     } finally {
@@ -78,6 +88,10 @@ export function MonitorDialog({
   }
   async function start() {
     if (lock.current || !preflight?.ok || invalid) return;
+    if (windowEndAt && new Date(windowEndAt).getTime() <= Date.now()) {
+      setError("比较窗口结束时间须晚于当前时间。");
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setError("");
@@ -291,6 +305,25 @@ export function MonitorDialog({
                   </button>
                 ))}
               </div>
+            </fieldset>
+            <fieldset disabled={busy}>
+              <legend>比较窗口 <span>可选</span></legend>
+              <label className="field-label" htmlFor="monitor-window-end-at">
+                窗口结束时间
+              </label>
+              <input
+                id="monitor-window-end-at"
+                type="datetime-local"
+                min={localDateTimeValue(new Date(Date.now() + 60_000))}
+                value={windowEndAt}
+                onChange={(event) => {
+                  reset();
+                  setWindowEndAt(event.target.value);
+                }}
+              />
+              <p className="field-help">
+                填写后，本次监测会建立可用于后续机会对比的窗口；留空则按普通监测执行。时间按本机时区转换。
+              </p>
             </fieldset>
             <fieldset disabled={busy || cap.demo} className="sync-policy">
               <legend>结果同步</legend>

@@ -10,6 +10,12 @@ export function useResource<T>(
   const [loading, setLoading] = useState(true);
   const [retryKey, setRetryKey] = useState(0);
   useEffect(() => {
+    if (!path) {
+      setData(null);
+      setError("");
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     if (!backgroundRefresh) setLoading(true);
     setError("");

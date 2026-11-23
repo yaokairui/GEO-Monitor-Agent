@@ -9,11 +9,12 @@ from workbench.api import create_app
 from workbench.diagnostics import run_diagnostics
 from workbench.importer import import_records
 from workbench.store import Store, now
+from db_fixture import make_store
 
 
 @pytest.fixture
 def review_context(tmp_path):
-    store = Store(tmp_path / 'review.db')
+    store = make_store(tmp_path / 'review.db')
     client = TestClient(create_app(store, SimpleNamespace(demo=False)), base_url='http://localhost')
     return store, client
 

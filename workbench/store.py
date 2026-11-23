@@ -37,126 +37,17 @@ def fact_is_current(fact, on_date=None):
         return False
 
 
-SCHEMA = '''
-CREATE TABLE IF NOT EXISTS brands(id TEXT PRIMARY KEY,name TEXT NOT NULL,color TEXT);
-CREATE TABLE IF NOT EXISTS questions(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),prompt TEXT NOT NULL,
- scene TEXT,platforms TEXT NOT NULL DEFAULT '[]',deep_mode INTEGER DEFAULT 0,
- web_search INTEGER DEFAULT 0,enabled INTEGER DEFAULT 1,version INTEGER NOT NULL DEFAULT 1,
- is_mock INTEGER NOT NULL DEFAULT 0,
- source TEXT,external_id TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
- extra TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS question_versions(
- question_id TEXT NOT NULL REFERENCES questions(id),version INTEGER NOT NULL,
- payload TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(question_id,version));
-CREATE TABLE IF NOT EXISTS batches(
- id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'queued',planned INTEGER NOT NULL DEFAULT 0,
- completed INTEGER NOT NULL DEFAULT 0,failed INTEGER NOT NULL DEFAULT 0,current_platform TEXT,
- error TEXT,created_at TEXT NOT NULL,started_at TEXT,finished_at TEXT,
- brand_ids TEXT NOT NULL DEFAULT '[]',platforms TEXT NOT NULL DEFAULT '[]',scene TEXT,
- mode TEXT NOT NULL DEFAULT 'web',is_mock INTEGER NOT NULL DEFAULT 0,
- idempotency_key TEXT UNIQUE,interrupt_requested INTEGER NOT NULL DEFAULT 0,
- sync_status TEXT NOT NULL DEFAULT 'pending',extra TEXT NOT NULL DEFAULT '{}');
-CREATE UNIQUE INDEX IF NOT EXISTS one_active_batch ON batches((1)) WHERE status IN ('queued','running');
-CREATE TABLE IF NOT EXISTS jobs(
- id TEXT PRIMARY KEY,batch_id TEXT NOT NULL REFERENCES batches(id),
- brand_id TEXT NOT NULL REFERENCES brands(id),question_id TEXT REFERENCES questions(id),
- question_version INTEGER,question TEXT NOT NULL,platform TEXT NOT NULL,channel TEXT NOT NULL,
- status TEXT NOT NULL DEFAULT 'queued',attempts INTEGER NOT NULL DEFAULT 0,error TEXT,
- created_at TEXT NOT NULL,started_at TEXT,finished_at TEXT,observation_id TEXT,
- extra TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS observations(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),batch_id TEXT REFERENCES batches(id),
- job_id TEXT REFERENCES jobs(id),question_id TEXT REFERENCES questions(id),question_version INTEGER,
- question TEXT,platform TEXT,answer TEXT,status TEXT NOT NULL DEFAULT 'unknown',channel TEXT,
- score REAL,exposure TEXT,entity_qc TEXT,collected_at TEXT,is_mock INTEGER NOT NULL DEFAULT 0,
- error TEXT,sync_status TEXT NOT NULL DEFAULT 'unknown',sync_error TEXT,source TEXT,external_id TEXT,
- created_at TEXT NOT NULL,extra TEXT NOT NULL DEFAULT '{}',UNIQUE(source,external_id));
-CREATE TABLE IF NOT EXISTS evidence(
- id TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES observations(id),
- brand_id TEXT NOT NULL REFERENCES brands(id),url TEXT,title TEXT,
- kind TEXT NOT NULL DEFAULT 'unverified',verification_status TEXT NOT NULL DEFAULT 'unverified',
- quote TEXT,source TEXT,external_id TEXT,extra TEXT NOT NULL DEFAULT '{}',UNIQUE(source,external_id));
-CREATE TABLE IF NOT EXISTS diagnoses(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),observation_id TEXT REFERENCES observations(id),
- kind TEXT NOT NULL,title TEXT NOT NULL,observation TEXT NOT NULL,evidence TEXT NOT NULL DEFAULT '[]',
- hypothesis TEXT NOT NULL,unknowns TEXT NOT NULL DEFAULT '[]',suggested_action TEXT NOT NULL,
- acceptance TEXT NOT NULL,priority TEXT NOT NULL DEFAULT 'medium',status TEXT NOT NULL DEFAULT 'open',
- is_mock INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,extra TEXT NOT NULL DEFAULT '{}',
- UNIQUE(observation_id,kind));
-CREATE TABLE IF NOT EXISTS tasks(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),diagnosis_id TEXT REFERENCES diagnoses(id),
- title TEXT NOT NULL,action_type TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending_review',
- priority TEXT NOT NULL DEFAULT 'medium',acceptance TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,
- approved_version INTEGER,fact_gate TEXT NOT NULL DEFAULT 'blocked',is_mock INTEGER NOT NULL DEFAULT 0,
- created_at TEXT NOT NULL,updated_at TEXT NOT NULL,extra TEXT NOT NULL DEFAULT '{}',UNIQUE(diagnosis_id));
-CREATE TABLE IF NOT EXISTS task_events(
- id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id),from_status TEXT,to_status TEXT NOT NULL,
- reason TEXT NOT NULL,version INTEGER NOT NULL,created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS executions(
- id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id),brand_id TEXT NOT NULL REFERENCES brands(id),
- summary TEXT NOT NULL,artifact_path TEXT,published_url TEXT,content_version TEXT,task_version INTEGER NOT NULL,
- created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS retests(
- id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id),brand_id TEXT NOT NULL REFERENCES brands(id),
- baseline_observation_id TEXT NOT NULL REFERENCES observations(id),
- followup_observation_id TEXT NOT NULL REFERENCES observations(id),summary TEXT,
- result TEXT NOT NULL,created_at TEXT NOT NULL,
- UNIQUE(task_id,baseline_observation_id,followup_observation_id));
-CREATE TABLE IF NOT EXISTS facts(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),subject TEXT,claim TEXT NOT NULL,
- source_url TEXT,source_note TEXT,status TEXT NOT NULL DEFAULT 'draft',valid_until TEXT,
- created_at TEXT NOT NULL,extra TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS fact_candidates(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),subject TEXT,claim TEXT NOT NULL,
- source_path TEXT NOT NULL,source_excerpt TEXT NOT NULL,source_hash TEXT NOT NULL,
- line_start INTEGER NOT NULL,line_end INTEGER NOT NULL,source_kind TEXT NOT NULL,
- status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL,reviewed_at TEXT,
- result_fact_id TEXT REFERENCES facts(id),extra TEXT NOT NULL DEFAULT '{}',
- UNIQUE(brand_id,source_path,source_hash));
-CREATE TABLE IF NOT EXISTS assets(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),title TEXT NOT NULL,url TEXT,body TEXT,
- kind TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'active',updated_at TEXT NOT NULL,
- extra TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS import_quarantine(
- id TEXT PRIMARY KEY,source TEXT NOT NULL,record_type TEXT NOT NULL,external_id TEXT,
- payload TEXT NOT NULL,error TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(source,record_type,external_id));
-CREATE TABLE IF NOT EXISTS sync_attempts(
- id TEXT PRIMARY KEY,observation_id TEXT NOT NULL REFERENCES observations(id),target TEXT NOT NULL,
- status TEXT NOT NULL,error TEXT,created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS strategy_runs(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),input_hash TEXT NOT NULL,
- prompt_version TEXT NOT NULL,model TEXT,status TEXT NOT NULL,output TEXT NOT NULL DEFAULT '{}',
- input_tokens INTEGER,output_tokens INTEGER,cost_usd REAL,error TEXT,created_at TEXT NOT NULL,
- UNIQUE(brand_id,input_hash,prompt_version,model));
-CREATE TABLE IF NOT EXISTS strategy_ideas(
- id TEXT PRIMARY KEY,run_id TEXT NOT NULL REFERENCES strategy_runs(id),brand_id TEXT NOT NULL REFERENCES brands(id),
- title TEXT NOT NULL,action_type TEXT NOT NULL,priority TEXT NOT NULL DEFAULT 'medium',
- rationale TEXT NOT NULL,source_observation_ids TEXT NOT NULL DEFAULT '[]',related_asset_ids TEXT NOT NULL DEFAULT '[]',
- fact_ids TEXT NOT NULL DEFAULT '[]',dedupe_status TEXT NOT NULL DEFAULT 'unknown',content_brief TEXT NOT NULL DEFAULT '{}',
- review_state TEXT NOT NULL DEFAULT 'pending_review',task_id TEXT,created_at TEXT NOT NULL,extra TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS material_imports(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),source TEXT NOT NULL,
- status TEXT NOT NULL,created_at TEXT NOT NULL,extra TEXT NOT NULL DEFAULT '{}');
-CREATE TABLE IF NOT EXISTS asset_candidates(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),title TEXT NOT NULL,body TEXT NOT NULL,
- url TEXT,kind TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',source_path TEXT NOT NULL,
- source_hash TEXT NOT NULL,source_excerpt TEXT NOT NULL,created_at TEXT NOT NULL,
- result_asset_id TEXT REFERENCES assets(id),extra TEXT NOT NULL DEFAULT '{}',
- UNIQUE(brand_id,source_path,source_hash));
-CREATE TABLE IF NOT EXISTS website_scans(
- id TEXT PRIMARY KEY,brand_id TEXT NOT NULL REFERENCES brands(id),url TEXT NOT NULL,
- scores TEXT NOT NULL DEFAULT '{}',findings TEXT NOT NULL DEFAULT '[]',pages TEXT NOT NULL DEFAULT '[]',
- errors TEXT NOT NULL DEFAULT '[]',pages_checked INTEGER NOT NULL DEFAULT 0,sitemap_urls INTEGER NOT NULL DEFAULT 0,
- created_at TEXT NOT NULL,extra TEXT NOT NULL DEFAULT '{}');
-'''
+# Store.TABLES is the allowlist for the Store read/write API. It is NOT the
+# schema: the database schema is owned by workbench/migrations/versions and is
+# created only by the migration CLI (init/baseline/apply).
 JSON_FIELDS = {'platforms', 'brand_ids', 'extra', 'evidence', 'unknowns', 'payload', 'result',
                'output', 'source_observation_ids', 'related_asset_ids', 'fact_ids', 'content_brief',
-               'scores', 'findings', 'pages', 'errors'}
+               'scores', 'findings', 'pages', 'errors', 'plan_snapshot', 'coverage_snapshot'}
 BOOL_FIELDS = {'is_mock', 'deep_mode', 'web_search', 'enabled', 'interrupt_requested'}
 TABLES = {'brands', 'questions', 'batches', 'jobs', 'observations', 'evidence', 'diagnoses', 'tasks',
           'task_events', 'executions', 'retests', 'facts', 'fact_candidates', 'assets', 'import_quarantine', 'sync_attempts',
           'strategy_runs', 'strategy_ideas', 'website_scans', 'material_imports', 'asset_candidates'}
+TABLES.update({'discovery_windows', 'discovery_slots', 'discovery_slot_attempts'})
 
 
 class ConflictError(ValueError):
@@ -164,32 +55,51 @@ class ConflictError(ValueError):
 
 
 class Store:
+    """Typed access to an already migrated workbench database.
+
+    Constructing a Store never creates a directory, a database file, a table or
+    any row. Schema creation and upgrades belong to ``workbench.migrations``, and
+    application entry points must run the read-only preflight first.
+    """
+
     def __init__(self, path):
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as conn:
-            conn.executescript(SCHEMA)
-            question_columns = {r['name'] for r in conn.execute('PRAGMA table_info(questions)')}
-            if 'is_mock' not in question_columns:
-                conn.execute('ALTER TABLE questions ADD COLUMN is_mock INTEGER NOT NULL DEFAULT 0')
-                conn.execute("UPDATE questions SET is_mock=1 WHERE json_extract(extra,'$.is_mock')=1")
-            # Retire the old generic citation-gap diagnosis; raw observations/evidence remain untouched.
-            conn.execute("UPDATE diagnoses SET status='superseded' WHERE kind='insufficient_evidence' AND status='open'")
-            conn.executemany('INSERT OR IGNORE INTO brands(id,name,color) VALUES(:id,:name,:color)', BRANDS)
+        if not self.path.exists():
+            raise FileNotFoundError(
+                f'数据库不存在：{self.path}；请先执行迁移 CLI 的 init（新库）或 baseline（历史库）'
+            )
 
     @contextmanager
     def connect(self):
-        conn = sqlite3.connect(str(self.path), timeout=15)
+        if not self.path.exists():
+            raise FileNotFoundError('数据库不存在：' + str(self.path))
+        # mode=rw never creates a file, so there is no window between the
+        # existence check and the open in which SQLite could silently create one.
+        uri = self.path.resolve().as_uri() + '?mode=rw'
+        conn = sqlite3.connect(uri, uri=True, timeout=15)
         conn.row_factory = sqlite3.Row
         try:
             conn.execute('PRAGMA foreign_keys=ON')
-            conn.execute('PRAGMA journal_mode=WAL')
             conn.execute('PRAGMA busy_timeout=15000')
             yield conn
             conn.commit()
         except Exception:
             conn.rollback()
             raise
+        finally:
+            conn.close()
+
+    @contextmanager
+    def read_connection(self):
+        """Open SQLite in URI read-only mode without changing journal metadata."""
+        uri = self.path.resolve().as_uri() + '?mode=ro'
+        conn = sqlite3.connect(uri, uri=True, timeout=15)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute('PRAGMA query_only=ON')
+            conn.execute('PRAGMA foreign_keys=ON')
+            conn.execute('PRAGMA busy_timeout=15000')
+            yield conn
         finally:
             conn.close()
 
@@ -306,7 +216,109 @@ class Store:
             record = self.insert('observations', obj, conn)
             for item in evidence or []:
                 self.insert('evidence', {**item, 'observation_id': record['id'], 'brand_id': record['brand_id']}, conn)
+            if obj.get('job_id'):
+                attempt = conn.execute(
+                    'SELECT id FROM discovery_slot_attempts WHERE job_id=?', (obj['job_id'],)
+                ).fetchone()
+                if attempt:
+                    conn.execute(
+                        """UPDATE discovery_slot_attempts SET observation_id=?,actual_question_id=?,
+                        actual_question_version=?,actual_platform=?,actual_channel=?,
+                        actual_config_fingerprint=?,actual_alias_version=?,actual_release_version=?,
+                        status=?,reason_code=? WHERE id=?""",
+                        (record['id'], record.get('question_id'),
+                         str(record.get('question_version')) if record.get('question_version') is not None else None,
+                         record.get('platform'), record.get('channel'),
+                         record.get('effective_config_fingerprint'),
+                         (record.get('discovery_execution_identity') or {}).get('alias_version'),
+                         (record.get('discovery_execution_identity') or {}).get('release_version'),
+                         record.get('status'),
+                         record.get('error'), attempt['id']),
+                    )
             return record
+
+    @staticmethod
+    def link_discovery_observation(conn, job_id, observation_id, batch_id=None, slot_id=None):
+        """Link an imported observation to the unique existing attempt for its original job."""
+        rows = conn.execute(
+            """SELECT a.*,s.window_id,s.question_id AS slot_question_id,
+                      s.question_version AS slot_question_version,
+                      s.platform AS slot_platform,w.batch_id AS window_batch_id,
+                      w.brand_id AS window_brand_id,j.batch_id AS job_batch_id,
+                      j.brand_id AS job_brand_id,j.question_id AS job_question_id,
+                      j.question_version AS job_question_version,j.platform AS job_platform
+               FROM discovery_slot_attempts a
+               JOIN jobs j ON j.id=a.job_id
+               JOIN discovery_slots s ON s.id=a.slot_id
+               JOIN discovery_windows w ON w.id=s.window_id
+               WHERE j.id=?""",
+            (job_id,),
+        ).fetchall()
+        if len(rows) != 1:
+            raise ValueError('原始 job 必须唯一关联到一个采样 attempt')
+        attempt = rows[0]
+        observation_row = conn.execute(
+            'SELECT * FROM observations WHERE id=?', (observation_id,)
+        ).fetchone()
+        if observation_row is None:
+            raise ValueError('采样观测不存在')
+        observation = Store.decode(observation_row)
+
+        if (attempt['job_batch_id'] != attempt['window_batch_id']
+                or attempt['job_brand_id'] != attempt['window_brand_id']
+                or (batch_id is not None and batch_id != attempt['job_batch_id'])
+                or (slot_id is not None and slot_id != attempt['slot_id'])):
+            raise ValueError('导入 lineage 与原始 job、batch 或 slot 冲突')
+        if (observation.get('job_id') != job_id
+                or observation.get('batch_id') != attempt['job_batch_id']
+                or observation.get('brand_id') != attempt['job_brand_id']
+                or observation.get('question_id') != attempt['job_question_id']
+                or str(observation.get('question_version')) != str(attempt['job_question_version'])
+                or attempt['job_question_id'] != attempt['slot_question_id']
+                or str(attempt['job_question_version']) != attempt['slot_question_version']
+                or observation.get('question_id') != attempt['slot_question_id']
+                or str(observation.get('question_version')) != attempt['slot_question_version']
+                or observation.get('platform') != attempt['job_platform']
+                or attempt['job_platform'] != attempt['slot_platform']):
+            raise ValueError('导入观测身份与原始 job、slot 不一致')
+
+        linked_elsewhere = conn.execute(
+            'SELECT id FROM discovery_slot_attempts WHERE observation_id=? AND id!=?',
+            (observation_id, attempt['id']),
+        ).fetchone()
+        if linked_elsewhere:
+            raise ValueError('观测已关联到其他采样 attempt')
+        if attempt['observation_id'] not in (None, observation_id):
+            raise ValueError('原始 attempt 已关联其他观测')
+
+        supplied_identity = {
+            'actual_channel': observation.get('channel'),
+            'actual_config_fingerprint': observation.get('effective_config_fingerprint'),
+            'actual_alias_version': observation.get('actual_alias_version'),
+            'actual_release_version': observation.get('actual_release_version'),
+        }
+        for column, supplied in supplied_identity.items():
+            existing = attempt[column]
+            if existing and supplied and existing != supplied:
+                raise ValueError(f'导入的 {column} 与原始 attempt 证据冲突')
+        conn.execute(
+            """UPDATE discovery_slot_attempts
+               SET observation_id=?,actual_question_id=?,actual_question_version=?,
+                   actual_platform=?,actual_channel=COALESCE(actual_channel,?),
+                   actual_config_fingerprint=COALESCE(actual_config_fingerprint,?),
+                   actual_alias_version=COALESCE(actual_alias_version,?),
+                   actual_release_version=COALESCE(actual_release_version,?),
+                   status=?,reason_code=?
+               WHERE id=?""",
+            (observation_id, observation.get('question_id'),
+             str(observation.get('question_version')),
+             observation.get('platform'), supplied_identity['actual_channel'],
+             supplied_identity['actual_config_fingerprint'],
+             supplied_identity['actual_alias_version'],
+             supplied_identity['actual_release_version'], observation.get('status'),
+             observation.get('error'), attempt['id']),
+        )
+        return attempt['id']
 
     def invalidate_tasks(self, conn, predicate, reason):
         rows = conn.execute("SELECT * FROM tasks WHERE status NOT IN ('closed','rejected','deferred','blocked')").fetchall()

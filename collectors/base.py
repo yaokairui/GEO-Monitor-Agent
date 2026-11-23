@@ -22,10 +22,10 @@ class CollectedSource:
 class CollectResult:
     """单次 AI 采集结果。"""
 
-    platform: str       # 平台名（与飞书「测试平台」单选一致）
-    model: str          # 实际使用的模型/接入点
-    answer: str         # AI 原始回答文本
-    deep_mode: bool     # 是否启用深度思考
+    platform: str  # 平台名（与飞书「测试平台」单选一致）
+    model: str  # 实际使用的模型/接入点
+    answer: str  # AI 原始回答文本
+    deep_mode: bool  # 是否启用深度思考
     web_search: bool = False  # 是否启用联网搜索（决定是否产生引用信源）
     conversation_url: str = ""  # 网页采集模式下的会话地址（用于跑完自动清理对话）
 
@@ -40,6 +40,8 @@ class CollectResult:
     sync_record_code: str = ""
     sync_source_codes: list[str] = field(default_factory=list)
     sync_retry_existing: bool = False
+    effective_model: str | None = None
+    collector_implementation_id: str | None = None
 
     def __post_init__(self):
         if self.body_answer is None:

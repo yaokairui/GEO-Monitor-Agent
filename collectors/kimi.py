@@ -27,6 +27,7 @@ _WEB_SEARCH_TOOL = {
 
 class KimiCollector(BaseCollector):
     platform = "Kimi"
+    implementation_id = "kimi-api/v1"
 
     def __init__(self, api_key: str, model: str, base_url: str, timeout: int = 180):
         super().__init__(api_key, model, timeout)
@@ -35,19 +36,27 @@ class KimiCollector(BaseCollector):
         self._serial_lock = threading.Lock()
         self._min_interval = 21.0  # 秒，对应 3 RPM 留余量
         self._last_call_at = 0.0
-        self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout, max_retries=2)
+        self._client = OpenAI(
+            base_url=base_url, api_key=api_key, timeout=timeout, max_retries=2
+        )
 
-    def collect(self, prompt: str, deep_mode: bool = False, web_search: bool = False) -> CollectResult:
-        messages: list[ChatCompletionMessageParam] = [{"role": "user", "content": prompt}]  # type: ignore[misc]
+    def collect(
+        self, prompt: str, deep_mode: bool = False, web_search: bool = False
+    ) -> CollectResult:
+        messages: list[ChatCompletionMessageParam] = [
+            {"role": "user", "content": prompt}
+        ]  # type: ignore[misc]
         # 锁只在「获取限速配额」这一小段持有（_create_with_retry 内部），
         # 绝不跨越整个网络请求，否则一次慢请求会拖死其他所有线程。
         try:
-            answer = self._chat(messages, with_search=web_search)
+            answer, effective_model = self._chat(messages, with_search=web_search)
+            search_succeeded = web_search
         except Exception:
             if not web_search:
                 raise
             # 模型/接入点不支持内置搜索工具时降级为普通对话
-            answer = self._chat(messages, with_search=False)
+            answer, effective_model = self._chat(messages, with_search=False)
+            search_succeeded = False
 
         if web_search:
             # 联网搜索的引用由服务端注入、不落在回答文本里，追加一轮把信源逼出来，
@@ -56,15 +65,25 @@ class KimiCollector(BaseCollector):
             if citations:
                 answer = f"{answer}\n\n【引用信源】\n{citations}"
 
-        return CollectResult(
+        result = CollectResult(
             platform=self.platform,
             model=self.model,
             answer=answer,
             deep_mode=deep_mode,
             web_search=web_search,
+            effective_model=effective_model,
+            collector_implementation_id=self.implementation_id,
+            effective_web_search=True if search_succeeded else None,
         )
+        if result.capture_status != "completed":
+            result.effective_model = None
+            result.effective_deep_mode = None
+            result.effective_web_search = None
+        return result
 
-    def _ask_citations(self, messages: list[ChatCompletionMessageParam], answer: str) -> str:
+    def _ask_citations(
+        self, messages: list[ChatCompletionMessageParam], answer: str
+    ) -> str:
         """基于上一轮回答追问信源列表，返回 Markdown 链接文本或空串。"""
         history: list[ChatCompletionMessageParam] = list(messages)
         history.append({"role": "assistant", "content": answer})  # type: ignore[dict-item]
@@ -75,14 +94,17 @@ class KimiCollector(BaseCollector):
             }  # type: ignore[dict-item]
         )
         try:
-            return self._chat(history, with_search=True)
+            citations, _ = self._chat(history, with_search=True)
+            return citations
         except Exception as exc:  # noqa: BLE001 - 可选信源追问失败需保留主回答
             # 追问失败不影响主回答采集，记日志后降级为无信源
             logger.warning(f"[Kimi] 信源追问失败，本轮无信源数据: {exc}")
             return ""
 
-    def _chat(self, messages: list[ChatCompletionMessageParam], with_search: bool) -> str:
-        """发送对话；联网模式下按官方约定循环处理 $web_search 服务端搜索。"""
+    def _chat(
+        self, messages: list[ChatCompletionMessageParam], with_search: bool
+    ) -> tuple[str, str | None]:
+        """发送对话；返回最终回答及该回答响应中的模型标识。"""
         history: list[ChatCompletionMessageParam] = list(messages)
         kwargs: dict = {
             "model": self.model,
@@ -98,7 +120,11 @@ class KimiCollector(BaseCollector):
             resp = self._create_with_retry(kwargs)
             choice = resp.choices[0]
             if choice.finish_reason != "tool_calls" or not choice.message.tool_calls:
-                return choice.message.content or ""
+                model = getattr(resp, "model", None)
+                effective_model = (
+                    model.strip() if isinstance(model, str) and model.strip() else None
+                )
+                return choice.message.content or "", effective_model
             history.append(choice.message)  # type: ignore[arg-type]
             for tc in choice.message.tool_calls:
                 history.append(

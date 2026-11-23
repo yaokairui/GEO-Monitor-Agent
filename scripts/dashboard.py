@@ -24,6 +24,22 @@ import requests
 
 from config.settings import get_settings
 from core.base_v2_migration import extract_relation_ids
+from core.discovery_metric_aggregation import discovery_metrics_inputs_from_registry
+from core.discovery_metrics_contract import (
+    NOT_COMPARABLE_REASON_CODES,
+    cohort_payload,
+    discovery_response,
+    empty_baseline_metrics,
+    exploration_cohort_payload,
+)
+from core.discovery_metrics_registry import (
+    DiscoveryMetricsRegistryError,
+    load_discovery_metrics_registry,
+)
+from core.discovery_metrics_service import (
+    V2SourceBatch,
+    aggregate_discovery_metrics_from_sources,
+)
 from core.feishu_client import FeishuAPIError, FeishuBitableClient
 from core.pipeline import v2_discovery_flags
 from core.preflight import PreflightError, load_config_overrides
@@ -264,6 +280,240 @@ def build_dataset(evals: list[dict], sources: list[dict]) -> dict:
 
 V2_TABLE_NAMES = ("企业知识库", "用户问题库", "AI GEO监测库", "AI GEO监测信源明细")
 V2_KEYWORDS = {"赫璞HEPU": ("赫璞", "hepu"), "美华康辰": ("美华康辰", "mediste"), "弘德堂": ("弘德堂",)}
+def _v2_brand_mappings(entities: list[dict]) -> tuple[tuple[str, str], ...]:
+    """Use only exact brand identities already defined by the workbench."""
+    from workbench.importer import normalize_brand
+
+    mappings = []
+    for record in entities:
+        fields = record.get("fields") or {}
+        identity = fields.get("品牌标识") or fields.get("标准名称") or fields.get("实体编号")
+        try:
+            brand_id = normalize_brand(identity)
+        except ValueError:
+            continue
+        record_id = record.get("record_id")
+        if isinstance(record_id, str) and record_id.strip():
+            mappings.append((record_id, brand_id))
+    return tuple(mappings)
+
+
+def _v2_discovery_metrics(dataset: dict, registry=None) -> dict:
+    """Aggregate V2 discovery metrics through the shared registry and adapters."""
+    registry = registry or load_discovery_metrics_registry()
+    source_batch = V2SourceBatch(
+        monitors=dataset.get("discovery_monitors", ()),
+        questions=dataset.get("discovery_questions", ()),
+        entities=dataset.get("entities", ()),
+        source_format="feishu_ids",
+        entity_brand_mappings=_v2_brand_mappings(dataset.get("entities", ())),
+    )
+    responses = {}
+    for brand in registry.brands:
+        brand_id = brand.brand_id
+        inputs = discovery_metrics_inputs_from_registry(registry, brand_id=brand_id)
+        if not inputs.fixed_question_sets and not inputs.exploration_queues:
+            responses[brand_id] = discovery_response(
+                brand_id=brand_id,
+                query={"window_semantics": "[start_at, end_at)"},
+                status="not_published",
+                data_quality={
+                    "comparable": False,
+                    "reason_codes": ["fixed_question_set_not_published"],
+                    "cohort_count": 0,
+                    "valid_cohort_count": 0,
+                },
+                metrics=empty_baseline_metrics("not_published"),
+                cohorts=[],
+                published_scope={
+                    "geo_core_version": None,
+                    "alias_versions": [],
+                    "member_questions": [],
+                    "exploration_queues": [],
+                },
+                exploration={
+                    "status": "not_published",
+                    "data_quality": {
+                        "comparable": False,
+                        "reason_codes": ["exploration_queue_not_published"],
+                        "cohort_count": 0,
+                        "valid_cohort_count": 0,
+                    },
+                    "published_queues": [],
+                    "metric": None,
+                    "cohorts": [],
+                    "unassigned_exclusions": [],
+                },
+            )
+            continue
+
+        result = aggregate_discovery_metrics_from_sources(
+            registry=registry,
+            brand_id=brand_id,
+            sources=[source_batch],
+        )
+        aggregation = result.aggregation
+        fixed_cohorts = [
+            cohort
+            for cohort in aggregation.cohorts
+            if any(member[2] != "exploration" for member in cohort.member_questions)
+        ]
+        exploration_cohorts = [
+            cohort
+            for cohort in aggregation.cohorts
+            if cohort.member_questions
+            and all(member[2] == "exploration" for member in cohort.member_questions)
+        ]
+        fixed_payloads = [cohort_payload(cohort) for cohort in fixed_cohorts]
+        exploration_payloads = [
+            exploration_cohort_payload(cohort) for cohort in exploration_cohorts
+        ]
+        valid_fixed = sum(
+            any(metric.denominator for metric in (
+                cohort.combined_fixed_baseline,
+                cohort.unprompted_natural_discovery,
+                cohort.branded_baseline,
+            ))
+            for cohort in fixed_cohorts
+        )
+        reasons = sorted({
+            reason
+            for cohort in fixed_cohorts
+            for metric in (
+                cohort.combined_fixed_baseline,
+                cohort.unprompted_natural_discovery,
+                cohort.branded_baseline,
+            )
+            for reason, _ in metric.exclusions
+        })
+        reasons = sorted(set(reasons) | {
+            reason
+            for cohort in fixed_cohorts
+            for stats in cohort.independent_by_type
+            for reason, _ in stats.exclusions
+        })
+        reasons = sorted(set(reasons) | {
+            reason for reason, _ in aggregation.unassigned_exclusions
+        } | {
+            diagnostic.issue for diagnostic in result.adapter_diagnostics
+        })
+        if len(fixed_cohorts) > 1:
+            reasons = sorted(set(reasons) | {"multiple_cohorts"})
+        if not inputs.fixed_question_sets:
+            status = "not_published"
+            reasons = ["fixed_question_set_not_published"]
+        elif valid_fixed:
+            status = "ready"
+        elif result.adapter_diagnostics or set(reasons) & NOT_COMPARABLE_REASON_CODES:
+            status = "not_comparable"
+        else:
+            status = "insufficient_data"
+            if not reasons:
+                reasons = ["no_observations_in_scope"]
+        metrics = (
+            fixed_payloads[0]["metrics"]
+            if len(fixed_cohorts) == 1 and valid_fixed == 1
+            else empty_baseline_metrics(
+                "not_published"
+                if not inputs.fixed_question_sets
+                else "insufficient_data"
+            )
+            if not fixed_cohorts
+            else None
+        )
+        exploration_stats = [
+            next((item for item in cohort.independent_by_type if item.question_type == "exploration"), None)
+            for cohort in exploration_cohorts
+        ]
+        valid_exploration = sum(bool(item and item.valid) for item in exploration_stats)
+        exploration_reasons = sorted({
+            reason for item in exploration_stats if item
+            for reason, _ in item.exclusions
+        })
+        if len(exploration_cohorts) > 1:
+            exploration_reasons = sorted(
+                set(exploration_reasons) | {"multiple_cohorts"}
+            )
+        if not inputs.exploration_queues:
+            exploration_status = "not_published"
+            exploration_reasons = ["exploration_queue_not_published"]
+        elif valid_exploration:
+            exploration_status = "ready"
+        elif set(exploration_reasons) & NOT_COMPARABLE_REASON_CODES:
+            exploration_status = "not_comparable"
+        else:
+            exploration_status = "insufficient_data"
+            if not exploration_reasons:
+                exploration_reasons = ["no_observations_in_scope"]
+        exploration_metric = (
+            exploration_payloads[0]["exploration"]
+            if len(exploration_payloads) == 1
+            else None
+        )
+        responses[brand_id] = discovery_response(
+            brand_id=brand_id,
+            query={"window_semantics": "[start_at, end_at)"},
+            status=status,
+            data_quality={
+                "comparable": len(fixed_cohorts) == 1 and valid_fixed == 1,
+                "reason_codes": reasons,
+                "cohort_count": len(fixed_cohorts),
+                "valid_cohort_count": valid_fixed,
+            },
+            metrics=metrics,
+            cohorts=fixed_payloads,
+            published_scope={
+                "geo_core_version": inputs.fixed_question_set.version if inputs.fixed_question_set else None,
+                "geo_core_versions": sorted(
+                    question_set.version for question_set in inputs.fixed_question_sets
+                ),
+                "alias_versions": sorted({version for _, version in inputs.aliases}),
+                "member_questions": [
+                    {
+                        "question_id": member.question_id,
+                        "question_version": member.question_version,
+                        "question_type": member.question_type,
+                        "geo_core_version": question_set.version,
+                    }
+                    for question_set in inputs.fixed_question_sets
+                    for member in question_set.members
+                ],
+                "exploration_queues": [
+                    {"queue_id": queue.queue_id, "queue_version": queue.version}
+                    for queue in inputs.exploration_queues
+                ],
+            },
+            exploration={
+                "status": exploration_status,
+                "data_quality": {
+                    "comparable": len(exploration_cohorts) == 1 and valid_exploration == 1,
+                    "reason_codes": exploration_reasons,
+                    "cohort_count": len(exploration_cohorts),
+                    "valid_cohort_count": valid_exploration,
+                },
+                "published_queues": [
+                    {"queue_id": queue.queue_id, "queue_version": queue.version}
+                    for queue in inputs.exploration_queues
+                ],
+                "metric": exploration_metric,
+                "cohorts": exploration_payloads,
+                "unassigned_exclusions": [
+                    {"reason": reason, "count": count}
+                    for stats in aggregation.unassigned_by_type
+                    if stats.question_type == "exploration"
+                    for reason, count in stats.exclusions
+                ],
+            },
+            adapter_diagnostics=[
+                {
+                    "source_kind": item.source_kind,
+                    "issue": item.issue,
+                    "count": item.count,
+                }
+                for item in result.adapter_diagnostics
+            ],
+        )
+    return responses
 
 
 def build_v2_dataset(entities: list[dict], questions: list[dict], monitors: list[dict], sources: list[dict]) -> dict:
@@ -288,7 +538,7 @@ def build_v2_dataset(entities: list[dict], questions: list[dict], monitors: list
     for row in monitor_rows:
         row["source_count"] = sum(1 for s in source_rows if s["monitor_id"] == row["record_id"])
         row["unbranded"], row["spontaneous"] = v2_discovery_flags(row["question"], row.get("answer", ""), row["entity"])
-    return {"mode": "v2", "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "entities": entities, "questions": list(question_by_id.values()), "monitors": monitor_rows, "sources": source_rows, "evals": monitor_rows, "date_min": min((x["date"] for x in monitor_rows if x["date"]), default=None), "date_max": max((x["date"] for x in monitor_rows if x["date"]), default=None), "ai_platforms": sorted({x["platform"] for x in monitor_rows if x["platform"]})}
+    return {"mode": "v2", "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "entities": entities, "questions": list(question_by_id.values()), "monitors": monitor_rows, "sources": source_rows, "evals": monitor_rows, "discovery_questions": questions, "discovery_monitors": monitors, "date_min": min((x["date"] for x in monitor_rows if x["date"]), default=None), "date_max": max((x["date"] for x in monitor_rows if x["date"]), default=None), "ai_platforms": sorted({x["platform"] for x in monitor_rows if x["platform"]})}
 
 
 def _valid_discovery_sample(row: dict) -> bool:
@@ -328,16 +578,301 @@ def _v2_opportunities(monitors: list[dict]) -> dict:
 
 
 def render_v2_html(dataset: dict) -> str:
-    metrics = dataset.get("v2_metrics") or v2_metrics(dataset); empty = dataset.get("empty_message", "")
-    def pct(v): return "N/A" if v is None else f"{v * 100:.1f}%"
-    def esc(value): return escape(str(value or ""), quote=True)
+    metrics = dataset.get("v2_metrics") or v2_metrics(dataset)
+    empty = dataset.get("empty_message", "")
+
+    def pct(value):
+        return "N/A" if value is None else f"{value * 100:.1f}%"
+
+    def esc(value):
+        return escape("" if value is None else str(value), quote=True)
+
+    status_labels = {
+        "not_published": "题集尚未发布",
+        "not_comparable": "数据暂不可比较",
+        "insufficient_data": "有效样本不足",
+        "ready": "样本可比较",
+    }
+    reason_labels = {
+        "fixed_question_set_not_published": "固定题集尚未发布",
+        "exploration_queue_not_published": "探索题队列尚未发布",
+        "no_observations_in_scope": "所选范围内没有观测",
+        "multiple_cohorts": "数据分属多个采集队列",
+        "question_version_missing": "缺少问题版本",
+        "geo_core_version_missing": "缺少固定题集版本",
+        "platform_missing": "缺少平台信息",
+        "channel_missing": "缺少采集通道信息",
+        "config_fingerprint_missing": "缺少采集配置标识",
+        "alias_version_missing": "缺少品牌别名版本",
+    }
+
+    def status_label(status):
+        return status_labels.get(status, "状态待核对")
+
+    def reason_label(code):
+        return reason_labels.get(code, code.replace("_", " "))
+
+    def rate(metric):
+        metric = metric or {}
+        value = metric.get("rate")
+        denominator = metric.get("denominator", metric.get("valid", 0))
+        return "—" if not denominator or value is None else f"{value * 100:.1f}%"
+
+    def metric_card(label, metric, fallback_status="insufficient_data"):
+        metric = metric or {}
+        status = metric.get("status", fallback_status)
+        status_class = status if status in status_labels else "unknown"
+        numerator = esc(metric.get("numerator", metric.get("mentioned", 0)))
+        denominator = esc(metric.get("denominator", metric.get("valid", 0)))
+        return (
+            '<article class="discovery-metric">'
+            f'<span class="discovery-metric-title">{esc(label)}</span>'
+            f'<strong class="discovery-metric-value">{rate(metric)}</strong>'
+            f'<span class="discovery-metric-sample">{numerator} / {denominator} 个有效样本</span>'
+            f'<span class="status-pill status-{status_class}">{esc(status_label(status))}</span>'
+            "</article>"
+        )
+
+    def reason_details(reasons):
+        if not reasons:
+            return '<p class="muted">当前没有额外排除说明。</p>'
+        items = "".join(f"<li>{esc(reason_label(code))}</li>" for code in reasons)
+        return (
+            f'<details class="quality-details"><summary>查看数据说明（{len(reasons)}）</summary>'
+            f"<ul>{items}</ul></details>"
+        )
+
+    def cohort_details(cohorts, exploration=False):
+        if not cohorts:
+            return ""
+        show_rates = len(cohorts) > 1
+        entries = []
+        for cohort in cohorts:
+            queue_label = "探索队列" if exploration else "固定题集"
+            metadata = (
+                f'<p class="muted">平台 {esc("、".join(cohort.get("platforms", [])) or "未知")} · '
+                f'通道 {esc(cohort.get("channel") or "未知")} · '
+                f'{queue_label} {esc(cohort.get("queue_id") or "未知")} · {esc(cohort.get("queue_version") or "未知")}</p>'
+                f'<p class="muted">别名版本 {esc(cohort.get("alias_version") or "未知")} · '
+                f'采集配置 {esc(cohort.get("effective_config_fingerprint") or "unknown")}</p>'
+            )
+            rate_cards = ""
+            if show_rates and exploration:
+                item = cohort.get("exploration") or {}
+                rate_cards = (
+                    '<div class="discovery-grid">'
+                    + metric_card("探索题品牌提及率", {
+                        "numerator": item.get("mentioned", 0),
+                        "denominator": item.get("valid", 0),
+                        "rate": item.get("rate"),
+                        "status": item.get("status", "insufficient_data"),
+                    })
+                    + "</div>"
+                )
+            elif show_rates:
+                cohort_metrics = cohort.get("metrics") or {}
+                rate_cards = (
+                    '<div class="discovery-grid">'
+                    + metric_card("综合固定基线提及率", cohort_metrics.get("combined_fixed_baseline"))
+                    + metric_card("未提示自然发现率", cohort_metrics.get("unprompted_natural_discovery"))
+                    + metric_card("品牌提示基准率", cohort_metrics.get("branded_baseline"))
+                    + "</div>"
+                )
+            entries.append(
+                f'<article class="cohort-breakdown"><h4>采集队列 {esc(cohort.get("cohort_id") or "未命名")}</h4>'
+                + metadata
+                + rate_cards
+                + "</article>"
+            )
+        return (
+            f'<details class="scope-details"><summary>查看采集范围与版本（{len(cohorts)} 个队列）</summary>'
+            + "".join(entries)
+            + "</details>"
+        )
+
+    def brand_label(brand_id):
+        return {
+            "hongdetang": "弘德堂",
+            "hepu": "赫璞 HEPU",
+            "mediste": "美华康辰",
+        }.get(brand_id, brand_id)
+
+    def discovery_panel():
+        discovery = dataset.get("discovery_metrics") or {}
+        if not discovery:
+            return ""
+
+        fixed_cards = []
+        control_cards = []
+        exploration_cards = []
+        for brand_id, payload in discovery.items():
+            label = esc(brand_label(brand_id))
+            quality = payload.get("data_quality", {})
+            fixed_metrics = payload.get("metrics") or {}
+            fixed_cohorts = payload.get("cohorts", [])
+            status = payload.get("status", "insufficient_data")
+            fixed_metric_cards = (
+                '<p class="cohort-comparison-note">队列条件不同，不能合并总率；请展开逐队列查看。</p>'
+                if not fixed_metrics and len(fixed_cohorts) > 1
+                else '<div class="discovery-grid">'
+                + metric_card("综合固定基线提及率", fixed_metrics.get("combined_fixed_baseline"), status)
+                + metric_card("未提示自然发现率", fixed_metrics.get("unprompted_natural_discovery"), status)
+                + metric_card("品牌提示基准率", fixed_metrics.get("branded_baseline"), status)
+                + "</div>"
+            )
+            fixed_cards.append(
+                '<article class="discovery-brand">'
+                f'<div class="discovery-heading"><h3>{label} · 固定需求题集</h3>'
+                f'<span class="status-pill">{esc(status_label(status))}</span></div>'
+                f'<p class="muted">有效队列 {esc(quality.get("valid_cohort_count", 0))} / {esc(quality.get("cohort_count", 0))}</p>'
+                + fixed_metric_cards
+                + reason_details(quality.get("reason_codes", []))
+                + cohort_details(fixed_cohorts)
+                + "</article>"
+            )
+
+            for cohort in payload.get("cohorts", []):
+                stats = {
+                    item.get("question_type"): item
+                    for item in cohort.get("independent_by_type", [])
+                }
+                control = stats.get("branded_control")
+                if control:
+                    exclusions = control.get("exclusions", [])
+                    exclusion_text = [
+                        f"{reason_label(reason)} {count} 条"
+                        for reason, count in exclusions
+                    ]
+                    control_cards.append(
+                        f'<article class="discovery-support"><h4>{label} · 品牌提示控制题</h4>'
+                        f'<p>品牌提及 {esc(control.get("mentioned", 0))} / {esc(control.get("valid", 0))} 个有效样本</p>'
+                        + reason_details(exclusion_text)
+                        + "</article>"
+                    )
+
+            exploration = payload.get("exploration", {})
+            exploration_metric = exploration.get("metric") or {
+                "rate": None,
+                "numerator": 0,
+                "denominator": 0,
+                "status": exploration.get("status"),
+            }
+            exploration_quality = exploration.get("data_quality", {})
+            exploration_cohorts = exploration.get("cohorts", [])
+            exploration_cards.append(
+                '<article class="discovery-brand">'
+                f'<div class="discovery-heading"><h3>{label} · 探索题</h3>'
+                f'<span class="status-pill">{esc(status_label(exploration.get("status")))}</span></div>'
+                f'<p class="muted">探索队列 {esc(len(exploration.get("published_queues", [])))} 个</p>'
+                '<div class="discovery-grid">'
+                + metric_card("探索题品牌提及率", exploration_metric, exploration.get("status", "insufficient_data"))
+                + "</div>"
+                + reason_details(exploration_quality.get("reason_codes", []))
+                + cohort_details(exploration_cohorts, exploration=True)
+                + "</article>"
+            )
+
+        return (
+            '<section id="discovery-metrics" class="card discovery-panel">'
+            '<h2>共享发现指标</h2>'
+            '<p class="muted discovery-intro">按已发布题集和可比采集配置计算；探索与控制结果单独呈现。</p>'
+            + "".join(fixed_cards)
+            + '<h3>控制题（独立展示，不计入基线率）</h3>'
+            + ("".join(control_cards) or '<p class="muted">暂无已发布控制题数据。</p>')
+            + '<h3>探索题（独立队列，不计入固定基线）</h3>'
+            + "".join(exploration_cards)
+            + "</section>"
+        )
+
     empty = esc(empty)
-    kpis = [("监测总次数", metrics["monitor_total"]), ("自然发现率", pct(metrics["spontaneous_rate"])), ("正向露出率", pct(metrics["positive_rate"])), ("首位推荐率", pct(metrics["first_rate"])), ("未提及率", pct(metrics["unmentioned_rate"])), ("实体认知异常率", pct(metrics["entity_anomaly_rate"])), ("信源总数", len(dataset["sources"]))]
-    cards = "".join(f"<article><h3>{esc(e)}</h3><p>监测数 {v['monitors']} · 自然发现率 {pct(v['spontaneous_rate'])} · 正向露出率 {pct(v['positive']/v['monitors']) if v['monitors'] else 'N/A'} · 首位推荐率 {pct(v['first']/v['monitors']) if v['monitors'] else 'N/A'} · 未提及率 {pct(v['unmentioned']/v['monitors']) if v['monitors'] else 'N/A'} · 实体异常率 {pct(v['entity_anomaly']/v['monitors']) if v['monitors'] else 'N/A'}</p></article>" for e,v in metrics["by_entity"].items())
-    def table(rows): return "<table><tr><th>用户问题</th><th>目标实体</th><th>AI平台</th><th>露出状态</th></tr>" + "".join(f"<tr><td>{esc(r['question'])}</td><td>{esc(r['entity'])}</td><td>{esc(r['platform'])}</td><td>{esc(r['exposure'])}</td></tr>" for r in rows) + "</table>"
-    matrix = "".join(f"<li>{esc(k)}: 监测数 {v['monitor_count']} / 自然发现 {v['spontaneous']} / 正向 {v['positive']} / 未提及 {v['unmentioned']}</li>" for k,v in metrics["matrix"].items()) or "<li>暂无矩阵数据</li>"
-    risk = "".join(f"<li>{esc(k)}: {v}</li>" for k,v in metrics["entity_risk"].items()) or "<li>暂无实体风险</li>"
-    return f"<!doctype html><html lang='zh-CN'><meta charset='utf-8'><title>V2 GEO Dashboard</title><style>body{{font-family:system-ui;margin:32px;background:#f5f7fb}}section,article{{background:white;padding:18px;margin:12px 0;border-radius:10px}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}}table{{width:100%;border-collapse:collapse}}td,th{{padding:8px;border-bottom:1px solid #eee;text-align:left}}</style><h1>V2 GEO 看板</h1><p id='empty'>{empty}</p><section id='kpi'><h2>核心 KPI</h2><div class='grid'>{''.join(f'<article><b>{k}</b><div>{v}</div></article>' for k,v in kpis)}</div></section><section id='entities'><h2>品牌 / 企业总览</h2>{cards or '<p>暂无监测数据</p>'}</section><section id='matrix'><h2>企业 × AI平台</h2><ul>{matrix}</ul></section><section id='opportunities'><h2>GEO机会问题</h2><h3>最容易获得目标实体露出</h3>{table(metrics['opportunities']['exposed'])}<h3>目标实体未出现</h3>{table(metrics['opportunities']['missing'])}</section><section id='risk'><h2>实体认知风险</h2><ul>{risk}</ul></section></html>"
+    kpis = [
+        ("历史监测总次数", metrics["monitor_total"]),
+        ("历史自然发现率（旧口径）", pct(metrics["spontaneous_rate"])),
+        ("历史正向露出率", pct(metrics["positive_rate"])),
+        ("历史首位推荐率", pct(metrics["first_rate"])),
+        ("历史未提及率", pct(metrics["unmentioned_rate"])),
+        ("历史实体认知异常率", pct(metrics["entity_anomaly_rate"])),
+        ("历史信源总数", len(dataset["sources"])),
+    ]
+    cards = "".join(
+        f"<article><h3>{esc(entity)}</h3><p>历史监测数 {row['monitors']} · "
+        f"历史自然发现率（旧口径） {pct(row['spontaneous_rate'])} · "
+        f"正向露出率 {pct(row['positive'] / row['monitors']) if row['monitors'] else 'N/A'} · "
+        f"首位推荐率 {pct(row['first'] / row['monitors']) if row['monitors'] else 'N/A'} · "
+        f"未提及率 {pct(row['unmentioned'] / row['monitors']) if row['monitors'] else 'N/A'} · "
+        f"实体异常率 {pct(row['entity_anomaly'] / row['monitors']) if row['monitors'] else 'N/A'}</p></article>"
+        for entity, row in metrics["by_entity"].items()
+    )
+
+    def table(rows):
+        return (
+            "<div class='table-wrap'><table><tr><th>用户问题</th><th>目标实体</th>"
+            "<th>AI平台</th><th>露出状态</th></tr>"
+            + "".join(
+                f"<tr><td>{esc(row['question'])}</td><td>{esc(row['entity'])}</td>"
+                f"<td>{esc(row['platform'])}</td><td>{esc(row['exposure'])}</td></tr>"
+                for row in rows
+            )
+            + "</table></div>"
+        )
+
+    matrix = "".join(
+        f"<li>{esc(key)}: 历史监测数 {row['monitor_count']} / "
+        f"旧口径自然发现 {row['spontaneous']} / 正向 {row['positive']} / "
+        f"未提及 {row['unmentioned']}</li>"
+        for key, row in metrics["matrix"].items()
+    ) or "<li>暂无矩阵数据</li>"
+    risk = "".join(
+        f"<li>{esc(key)}: {esc(value)}</li>"
+        for key, value in metrics["entity_risk"].items()
+    ) or "<li>暂无实体风险</li>"
+
+    return (
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        "<title>GEO 品牌发现简报</title>"
+        "<style>"
+        "*{box-sizing:border-box}body{font:15px/1.6 system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;"
+        "margin:0;padding:28px;background:#f6f8fa;color:#202b36}"
+        ".dashboard{max-width:1360px;margin:0 auto}h1{font-size:30px;line-height:1.25;margin:0 0 8px}"
+        "h2{font-size:20px;margin:0 0 12px}h3{font-size:16px;margin:0}h4{font-size:15px;margin:0 0 6px}"
+        "p{margin:8px 0}section,article{background:#fff;border:1px solid #e4e9ee;border-radius:10px;"
+        "padding:18px;margin:12px 0}.muted{color:#53616e;font-size:14px}"
+        ".discovery-panel{padding:22px}.discovery-intro{margin:0 0 16px}"
+        ".discovery-brand{padding:16px;border-left:3px solid #245fa6}"
+        ".discovery-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}"
+        ".status-pill{display:inline-flex;align-items:center;min-height:30px;padding:4px 10px;border-radius:999px;"
+        "background:#edf1f4;color:#40505d;font-size:14px;font-weight:650}"
+        ".status-ready{background:#e8f3ed;color:#28745a}.status-insufficient_data,.status-not_comparable{"
+        "background:#fff3df;color:#935a12}.status-not_published{background:#edf1f4;color:#53616e}"
+        ".discovery-grid,.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}"
+        ".discovery-metric{display:flex;flex-direction:column;gap:4px;background:#f4f7fa;border-left:3px solid #245fa6}"
+        ".discovery-metric-title{font-size:14px;color:#53616e;font-weight:600}"
+        ".discovery-metric-value{font-size:28px;line-height:1.2;font-variant-numeric:tabular-nums}"
+        ".discovery-metric-sample{font-size:13px;color:#53616e}.quality-details{font-size:14px;margin-top:8px}"
+        ".cohort-comparison-note{padding:10px 12px;border-left:3px solid #935a12;background:#fff8eb;color:#6f4a1e}"
+        "summary{cursor:pointer;min-height:32px;display:flex;align-items:center;color:#245fa6;font-weight:600}"
+        ".quality-details ul{margin:4px 0 0;padding-left:20px;color:#53616e}"
+        ".scope-details{font-size:14px;margin:8px 0}.cohort-breakdown{padding:10px 12px}"
+        ".cohort-breakdown p{overflow-wrap:anywhere}.cohort-breakdown .discovery-metric-value{font-size:22px}"
+        ".discovery-support{padding:12px 16px}.discovery-support p{margin:3px 0}"
+        ".grid article{padding:14px}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse}"
+        "td,th{padding:10px 9px;border-bottom:1px solid #e4e9ee;text-align:left}"
+        "@media(max-width:700px){body{padding:16px}h1{font-size:25px}.discovery-grid,.grid{grid-template-columns:1fr}"
+        ".discovery-heading{align-items:flex-start;flex-direction:column}section,article{padding:15px}}"
+        "</style></head><body><main class='dashboard'><h1>GEO 品牌发现简报</h1>"
+        f"<p id='empty' class='muted'>{empty}</p>{discovery_panel()}"
+        "<section id='kpi'><h2>核心 KPI <span class='status-pill'>历史旧口径</span></h2>"
+        "<p class='muted'>这组历史指标不按固定需求题集计算，不能与上方发现指标直接比较。</p>"
+        f"<div class='grid'>{''.join(f'<article><b>{esc(label)}</b><div>{esc(value)}</div></article>' for label, value in kpis)}</div></section>"
+        f"<section id='entities'><h2>品牌 / 企业总览</h2>{cards or '<p>暂无监测数据</p>'}</section>"
+        f"<section id='matrix'><h2>企业 × AI平台</h2><ul>{matrix}</ul></section>"
+        f"<section id='opportunities'><h2>GEO机会问题</h2><p class='muted'>来自历史监测记录。</p>"
+        f"<h3>最容易获得目标实体露出</h3>{table(metrics['opportunities']['exposed'])}"
+        f"<h3>目标实体未出现</h3>{table(metrics['opportunities']['missing'])}</section>"
+        f"<section id='risk'><h2>实体认知风险</h2><ul>{risk}</ul></section>"
+        "</main></body></html>"
+    )
 # ---------------------------------------------------------------- ECharts 下载
 
 
@@ -970,6 +1505,11 @@ def main() -> int:
         )
         dataset = build_v2_dataset(entities, questions, monitors, sources)
         dataset["v2_metrics"] = v2_metrics(dataset)
+        try:
+            dataset["discovery_metrics"] = _v2_discovery_metrics(dataset)
+        except DiscoveryMetricsRegistryError as exc:
+            print(f"发现指标注册表不可用: {exc}", file=sys.stderr)
+            return 1
         dataset["empty_message"] = (
             "企微已就绪，尚无真实监测结果。" if not monitors and not sources else ""
         )
@@ -1000,6 +1540,11 @@ def main() -> int:
         sources = list(client.list_records(tables["AI GEO监测信源明细"]))
         dataset = build_v2_dataset(entities, questions, monitors, sources)
         dataset["v2_metrics"] = v2_metrics(dataset)
+        try:
+            dataset["discovery_metrics"] = _v2_discovery_metrics(dataset)
+        except DiscoveryMetricsRegistryError as exc:
+            print(f"发现指标注册表不可用: {exc}", file=sys.stderr)
+            return 1
         dataset["empty_message"] = "V2 已就绪，尚无真实监测结果。" if not monitors and not sources else ""
         html = render_v2_html(dataset)
         out_path: Path = args.output; out_path.parent.mkdir(parents=True, exist_ok=True); out_path.write_text(html, encoding="utf-8")

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from workbench.store import Store
+from db_fixture import make_store
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'website_seo'
 
@@ -212,7 +213,7 @@ def test_website_scan_can_become_separate_manual_review_task(tmp_path, monkeypat
         'scores': {'seo': 62, 'geo': 48},
         'findings': [{'category': 'seo', 'severity': 'high', 'title': '缺少 canonical', 'url': url, 'recommendation': '补充规范链接'}],
         'pages': [], 'errors': []})
-    client = TestClient(create_app(Store(tmp_path / 'test.db'), Runtime()), base_url='http://localhost')
+    client = TestClient(create_app(make_store(tmp_path / 'test.db'), Runtime()), base_url='http://localhost')
     scan = client.post('/api/website-seo/scans', json={'brand_id': 'hepu', 'url': 'https://example.com'}).json()
     assert scan['scores']['seo'] == 62
     task = client.post(f"/api/website-seo/scans/{scan['id']}/task", json={'finding_index': 0}).json()

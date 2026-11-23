@@ -65,43 +65,48 @@ export function IssueDetail({
             <span className="badge">优先级 {label(issue.priority)}</span>
           </div>
           <h3 className="question-heading">{issue.title}</h3>
-          <DiagnosisObservation id={issue.observation_id} onClose={onClose} onBatch={onBatch} />
           <div className="diagnosis-block">
-            <h4>观察到的事实</h4>
+            <h4>发现缺口</h4>
             <p>{issue.observation}</p>
-          </div>
-          <div className="diagnosis-block">
-            <h4>诊断假设</h4>
-            <p>{issue.hypothesis}</p>
-          </div>
-          <h4>依据与来源</h4>
-          <EvidenceList items={issue.evidence} />
-          <div className="diagnosis-block uncertainty">
-            <h4>仍然未知</h4>
-            {issue.unknowns.length ? (
-              <ul>
-                {issue.unknowns.map((u, i) => (
-                  <li key={i}>{u}</li>
-                ))}
-              </ul>
-            ) : (
-              <p>暂无额外未知项；诊断仍需人工核对。</p>
-            )}
-          </div>
-          <div className="diagnosis-block">
             <h4>建议行动</h4>
             <p>{label(issue.suggested_action)}</p>
             <h4>验收方式</h4>
             <p>{issue.acceptance}</p>
-          </div>
-          {error && <ErrorNotice>{error}</ErrorNotice>}
-          <div className="modal-footer">
-            <button className="button secondary" onClick={onClose}>
-              返回
-            </button>
+            {error && <ErrorNotice>{error}</ErrorNotice>}
             <button className="button primary" disabled={busy} onClick={create}>
               <Plus size={16} />
               {busy ? "正在创建…" : "创建待审核任务"}
+            </button>
+          </div>
+          <DiagnosisObservation
+            id={issue.observation_id}
+            onClose={onClose}
+            onBatch={onBatch}
+          />
+          <details className="issue-diagnosis-details">
+            <summary>查看诊断依据与未知项</summary>
+            <div className="diagnosis-block">
+              <h4>诊断假设</h4>
+              <p>{issue.hypothesis}</p>
+              <h4>依据与来源</h4>
+              <EvidenceList items={issue.evidence} />
+            </div>
+            <div className="diagnosis-block uncertainty">
+              <h4>仍然未知</h4>
+              {issue.unknowns.length ? (
+                <ul>
+                  {issue.unknowns.map((u, i) => (
+                    <li key={i}>{u}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p>暂无额外未知项；诊断仍需人工核对。</p>
+              )}
+            </div>
+          </details>
+          <div className="modal-footer">
+            <button className="button secondary" onClick={onClose}>
+              返回
             </button>
           </div>
         </>
@@ -114,17 +119,63 @@ export function IssueDetail({
   );
 }
 
-function DiagnosisObservation({ id, onClose, onBatch }: { id: string; onClose: () => void; onBatch: (id: string) => void }) {
+function DiagnosisObservation({
+  id,
+  onClose,
+  onBatch,
+}: {
+  id: string;
+  onClose: () => void;
+  onBatch: (id: string) => void;
+}) {
   const r = useResource<Observation>(`/observations/${encodeURIComponent(id)}`);
-  if (r.loading) return <div className="diagnosis-block"><h4>原始观测</h4><p>正在读取观测记录…</p></div>;
-  if (r.error || !r.data) return <ErrorNotice retry={r.retry}>{r.error || "原始观测不可用"}</ErrorNotice>;
+  if (r.loading)
+    return (
+      <div className="diagnosis-block">
+        <h4>原始观测</h4>
+        <p>正在读取观测记录…</p>
+      </div>
+    );
+  if (r.error || !r.data)
+    return (
+      <ErrorNotice retry={r.retry}>
+        {r.error || "原始观测不可用"}
+      </ErrorNotice>
+    );
   const observation = r.data;
-  return <div className="diagnosis-block">
-    <h4>原始观测</h4>
-    <p>{observation.question}</p>
-    <p className="muted">{observation.platform} · {observation.channel} · {observation.collected_at ? new Date(observation.collected_at).toLocaleString("zh-CN") : "时间未知"}</p>
-    {observation.batch_id && <button className="text-button" onClick={() => { onClose(); onBatch(observation.batch_id!); }}>查看批次 {observation.batch_id.slice(0, 12)}</button>}
-  </div>;
+  return (
+    <div className="diagnosis-block">
+      <h4>原始观测</h4>
+      <p>{observation.question}</p>
+      <p className="muted">
+        {observation.platform} · {observation.channel} ·{" "}
+        {observation.collected_at
+          ? new Date(observation.collected_at).toLocaleString("zh-CN")
+          : "时间未知"}
+      </p>
+      {observation.batch_id && (
+        <button
+          className="text-button"
+          onClick={() => {
+            onClose();
+            onBatch(observation.batch_id!);
+          }}
+        >
+          查看批次 {observation.batch_id.slice(0, 12)}
+        </button>
+      )}
+      <details className="issue-answer-details">
+        <summary>查看完整 AI 回答</summary>
+        {observation.answer.trim() ? (
+          <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {observation.answer}
+          </p>
+        ) : (
+          <p className="muted">该观测没有可展示的回答正文。</p>
+        )}
+      </details>
+    </div>
+  );
 }
 
 export function IssueGroupDetail({ ids, brandId, brands, onClose, onIssue }: {

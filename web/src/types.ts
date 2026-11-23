@@ -256,6 +256,165 @@ export type Overview = {
   last_monitored_at?: string;
   demo: boolean;
 };
+export type DiscoveryStatus =
+  | "not_published"
+  | "not_comparable"
+  | "insufficient_data"
+  | "ready";
+export type DiscoveryDataQuality = {
+  comparable: boolean;
+  reason_codes: string[];
+  cohort_count: number;
+  valid_cohort_count: number;
+};
+export type DiscoveryMetric = {
+  name?: string;
+  question_type?: string;
+  numerator: number;
+  denominator: number;
+  rate: number | null;
+  status: DiscoveryStatus;
+  exclusions?: { reason: string; count: number }[] | [string, number][];
+};
+export type DiscoveryCohort = {
+  cohort_id: string;
+  queue_id: string;
+  queue_version: string;
+  platforms: string[];
+  channel: string;
+  effective_config_fingerprint: string;
+  alias_version: string;
+  metrics?: Record<string, DiscoveryMetric>;
+  exploration?: {
+    question_type: string;
+    valid: number;
+    mentioned: number;
+    rate: number | null;
+    status: DiscoveryStatus;
+    exclusions?: { reason: string; count: number }[] | [string, number][];
+  };
+  independent_by_type: {
+    question_type: string;
+    valid: number;
+    mentioned: number;
+    exclusions?: { reason: string; count: number }[] | [string, number][];
+  }[];
+};
+export type DiscoveryMetricsResponse = {
+  status: DiscoveryStatus;
+  brand_id: string;
+  data_quality: DiscoveryDataQuality;
+  metrics: Record<string, DiscoveryMetric> | null;
+  cohorts: DiscoveryCohort[];
+  unassigned_exclusions?: { reason: string; count: number }[];
+  exploration: {
+    status: DiscoveryStatus;
+    data_quality: DiscoveryDataQuality;
+    published_queues: { queue_id: string; queue_version: string }[];
+    metric: DiscoveryMetric | null;
+    cohorts: DiscoveryCohort[];
+    unassigned_exclusions: { reason: string; count: number }[];
+  };
+};
+export type DiscoveryOpportunity = {
+  id: string;
+  brand_id: string;
+  type: string;
+  title: string;
+  status?: string;
+  priority?: string;
+  projection_digest: string;
+  allowed_action_types: string[];
+  scope?: Record<string, unknown>;
+  evidence?: Record<string, unknown>;
+  acceptance?: Record<string, unknown>;
+};
+export type DiscoveryOpportunitiesResponse = {
+  brand_id: string;
+  opportunities: DiscoveryOpportunity[];
+  competitor_analysis?: {
+    opportunities?: DiscoveryOpportunity[];
+    status?: string;
+  };
+};
+export type DiscoveryWindowCoverage = {
+  expected_slots: number;
+  scheduled_slots: number;
+  successful_slots: number;
+  failed_slots: number;
+  missing_slots: number;
+  duplicate_slots: number;
+  unknown_slots: number;
+  unscheduled_slots: number;
+  incomplete_slots: number;
+  coverage_ratio: number | null;
+  coverage_complete: boolean;
+};
+export type DiscoveryWindowOption = {
+  id: string;
+  batch_id: string;
+  brand_id: string;
+  start_at: string;
+  end_at: string;
+  status: "closed";
+  plan_status: string;
+  geo_core_version: string | null;
+  member_set_digest: string | null;
+  alias_version: string | null;
+  sampling_rule_version: string;
+  coverage: DiscoveryWindowCoverage;
+};
+export type DiscoveryWindowListResponse = {
+  brand_id: string;
+  items: DiscoveryWindowOption[];
+};
+export type DiscoveryComparisonSummary = {
+  numerator: number;
+  denominator: number;
+  rate: number | null;
+  exclusions?: { reason: string; count: number }[] | [string, number][];
+};
+export type DiscoveryComparisonMetric = {
+  before: DiscoveryComparisonSummary;
+  after: DiscoveryComparisonSummary;
+  delta_percentage_points: number | null;
+  status: DiscoveryStatus;
+};
+export type DiscoveryComparisonTypeSummary = {
+  before: DiscoveryComparisonSummary;
+  after: DiscoveryComparisonSummary;
+};
+export type DiscoveryComparisonCohort = {
+  cohort_id: string;
+  before?: {
+    pair_validation?: Record<string, unknown> | null;
+  };
+  after?: {
+    pair_validation?: Record<string, unknown> | null;
+  };
+};
+export type DiscoveryWindowComparison = {
+  status: DiscoveryStatus;
+  reason_codes: string[];
+  before_window_id: string;
+  after_window_id: string;
+  brand_id?: string;
+  comparison_type?: "descriptive";
+  before?: {
+    start_at: string;
+    end_at: string;
+    coverage_snapshot: DiscoveryWindowCoverage;
+  };
+  after?: {
+    start_at: string;
+    end_at: string;
+    coverage_snapshot: DiscoveryWindowCoverage;
+  };
+  metrics?: Record<string, DiscoveryComparisonMetric>;
+  independent_by_type?: Record<string, DiscoveryComparisonTypeSummary>;
+  cohorts?: DiscoveryComparisonCohort[];
+  cohort_ids?: string[];
+};
 export type DiagnosisGroup = {
   id: string;
   brand_id: string;
@@ -274,6 +433,7 @@ export type MonitorPayload = {
   scene?: string;
   mode: string;
   sync_remote: boolean;
+  window_end_at?: string;
 };
 export type Preflight = {
   ok: boolean;
@@ -284,4 +444,113 @@ export type Preflight = {
   errors: string[];
   platforms: { name: string; available: boolean; channel: string; planned: number; reason: string }[];
   sync_targets?: string[];
+};
+
+// ------------------------------------------------ Stage D: optimization units
+export type UnitScopeSpec = {
+  platforms: string[];
+  coverage: string[];
+  sample_types: string[];
+  window_days: number;
+};
+export type UnitMetricTarget = {
+  metric: string;
+  platform?: string | null;
+  channel?: string | null;
+  comparison: string;
+  target_value?: number | null;
+  target_labels?: string[] | null;
+};
+export type UnitQuestionScopeItem = {
+  question_id: string;
+  question_version: number;
+  scope_role: string;
+  is_required: boolean;
+};
+export type UnitListItem = {
+  id: string;
+  brand_id: string;
+  code: string;
+  title: string;
+  status: string;
+  priority: number;
+  cycle_no: number;
+  is_mock: boolean;
+  row_version: number;
+  created_at: string;
+  updated_at: string;
+};
+export type UnitListResponse = {
+  items: UnitListItem[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+export type UnitCoverage = {
+  total_questions: number;
+  needs_review_count: number;
+  stale_question_ids: string[];
+};
+export type UnitRetestEligibility = {
+  unit_id: string;
+  cycle_no: number;
+  required_retests: number;
+  qualifying_pairs: number;
+  unique_pairs: number;
+  candidates: Record<string, unknown>[];
+  evidence_integrity_ok: boolean;
+  snapshot_digest_ok: boolean;
+  reason_codes: string[];
+};
+export type UnitDetail = {
+  id: string;
+  brand_id: string;
+  code: string;
+  title: string | null;
+  objective: string;
+  business_context: string;
+  status: string;
+  priority: number;
+  cycle_no: number;
+  cycle_started_at: string | null;
+  owner_label: string | null;
+  last_reviewed_at: string | null;
+  is_mock: boolean;
+  scope: UnitScopeSpec | null;
+  success_criteria: Record<string, unknown>[];
+  metric_targets: UnitMetricTarget[] | null;
+  acceptance_policy: {
+    required_retests: number;
+    max_waivers: number;
+    baseline_window_days: number;
+    manual_review_required: boolean;
+    require_quality_statement: boolean;
+    allowed_alternatives: string[];
+  };
+  baseline_snapshot: Record<string, unknown> | null;
+  baseline_batch_id: string | null;
+  intent_ids: string[];
+  question_scope: UnitQuestionScopeItem[];
+  linked_task_ids: string[];
+  coverage: UnitCoverage;
+  eligibility: UnitRetestEligibility | null;
+  row_version: number;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+export type UnitTimelineEvent = {
+  id: string;
+  seq: number;
+  event_type: string;
+  from_status: string | null;
+  to_status: string;
+  actor_label: string;
+  reason: string | null;
+  cycle_no: number;
+  created_at: string;
+};
+export type UnitTimelineResponse = {
+  unit_id: string;
+  events: UnitTimelineEvent[];
 };

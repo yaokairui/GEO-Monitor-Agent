@@ -1,8 +1,11 @@
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** Stage D 及后续契约会用 reason_code 表达可判定的拒绝原因。 */
+  reasonCode?: string;
+  constructor(message: string, status: number, reasonCode?: string) {
     super(message);
     this.status = status;
+    this.reasonCode = reasonCode;
   }
 }
 export async function api<T>(
@@ -10,10 +13,18 @@ export async function api<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  return request<T>(body === undefined ? "GET" : "POST", path, body, signal);
+}
+export async function request<T>(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal,
@@ -23,6 +34,7 @@ export async function api<T>(
       throw error;
     throw new Error("无法连接本地工作台服务，请确认服务已启动。");
   }
+  if (response.status === 204) return undefined as T;
   let data: unknown;
   try {
     data = await response.json();
@@ -35,13 +47,18 @@ export async function api<T>(
   if (!response.ok) {
     const detail =
       typeof data === "object" && data !== null && "detail" in data
-        ? data.detail
+        ? (data as { detail?: unknown }).detail
+        : null;
+    const reasonCode =
+      typeof data === "object" && data !== null && "reason_code" in data
+        ? (data as { reason_code?: unknown }).reason_code
         : null;
     throw new ApiError(
       typeof detail === "string"
         ? detail
         : `请求失败（${response.status}），请检查输入后重试。`,
       response.status,
+      typeof reasonCode === "string" ? reasonCode : undefined,
     );
   }
   return data as T;

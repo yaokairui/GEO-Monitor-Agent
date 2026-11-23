@@ -15,12 +15,15 @@ from collectors.base import BaseCollector, CollectResult
 
 class DoubaoCollector(BaseCollector):
     platform = "豆包"
+    implementation_id = "doubao-api/v1"
 
     def __init__(self, api_key: str, model: str, base_url: str, timeout: int = 180):
         super().__init__(api_key, model, timeout)
         self._client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
-    def collect(self, prompt: str, deep_mode: bool = False, web_search: bool = False) -> CollectResult:
+    def collect(
+        self, prompt: str, deep_mode: bool = False, web_search: bool = False
+    ) -> CollectResult:
         try:
             return self._chat(prompt, deep_mode=deep_mode, web_search=web_search)
         except Exception as exc:
@@ -49,10 +52,24 @@ class DoubaoCollector(BaseCollector):
         if extra_body:
             kwargs["extra_body"] = extra_body
         resp = self._client.chat.completions.create(**kwargs)
-        return CollectResult(
+        result = CollectResult(
             platform=self.platform,
             model=self.model,
             answer=resp.choices[0].message.content or "",
             deep_mode=deep_mode,
             web_search=web_search,
+            effective_model=_response_model(resp),
+            collector_implementation_id=self.implementation_id,
+            effective_deep_mode=True if deep_mode else None,
+            effective_web_search=True if web_search else None,
         )
+        if result.capture_status != "completed":
+            result.effective_model = None
+            result.effective_deep_mode = None
+            result.effective_web_search = None
+        return result
+
+
+def _response_model(response) -> str | None:
+    model = getattr(response, "model", None)
+    return model.strip() if isinstance(model, str) and model.strip() else None

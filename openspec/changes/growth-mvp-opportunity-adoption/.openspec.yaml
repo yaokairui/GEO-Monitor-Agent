@@ -1,0 +1,3 @@
+schema: spec-driven
+created: 2026-11-16
+goal: 在现有 Discovery handoff 上增加投影新鲜度校验及 OptimizationUnit 原子关联

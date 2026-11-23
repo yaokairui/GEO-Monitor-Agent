@@ -6,7 +6,17 @@ import json
 import sqlite3
 from datetime import UTC, datetime
 
-from core.cellvalue import cell_bool, cell_number, cell_text, cell_text_list
+from core.cellvalue import (
+    cell_bool,
+    cell_number,
+    cell_text,
+    cell_text_list,
+)
+from workbench.migrations.environment import (
+    import_identity_problems,
+    import_is_mock,
+    read_marker,
+)
 from workbench.store import ALIASES, dumps, now
 
 
@@ -42,6 +52,11 @@ def timestamp(value):
     return cell_text(value) or None
 
 
+def _identifier(value):
+    value = relation(value)
+    return (cell_text(value) or None) if value is not None else None
+
+
 def resolve_parent(store, source, table, ref):
     direct = store.get(table, local_id(source, table, ref))
     if direct:
@@ -52,11 +67,39 @@ def resolve_parent(store, source, table, ref):
     return matches[0] if matches else None
 
 
+def _target_mode(store):
+    """Prove the target database's own identity; never trust a caller flag.
+
+    A CLI ``--demo`` switch is not evidence: the file itself decides which
+    environment it belongs to. Reading the marker here also protects direct
+    ``import_records`` callers that bypass the CLI entirely.
+    """
+    with store.read_connection() as conn:
+        mode, problems = read_marker(conn)
+    if mode is None or problems:
+        raise ValueError(
+            '数据库没有可用的工作空间标记，不能导入：'
+            + '; '.join(str(problem['detail']) for problem in problems)
+        )
+    return mode
+
+
 def import_records(store, source, records):
     if source not in ('feishu_v1', 'feishu_v2', 'wecom', 'geo_article_writer', 'geo_writer_distribution', 'local_content_archive'):
         raise ValueError('不支持的历史数据来源')
     if not isinstance(records, dict):
         raise TypeError('records 必须是对象')
+    # Environment identity is a property of the *whole payload*, proven before
+    # the first business write. Preflight only covers rows already in the DB;
+    # judging rows one by one would let a valid row be written before a later
+    # mock row is discovered.
+    mode = _target_mode(store)
+    problems = import_identity_problems(records, mode)
+    if problems:
+        raise ValueError(
+            '导入记录与目标工作空间身份冲突：'
+            + '; '.join(str(problem['detail']) for problem in problems)
+        )
     result = {'created': 0, 'updated': 0, 'quarantined': 0, 'errors': []}
     for table, record_type in (('questions', 'questions'), ('observations', 'observations'), ('evidence', 'sources'),
                                ('assets', 'assets'), ('assets', 'publications')):
@@ -88,7 +131,7 @@ def import_records(store, source, records):
                            'platforms': cell_text_list(value('platforms', '目标测试平台')),
                            'enabled': cell_bool(value('enabled', '启用状态')) if value('enabled', '启用状态') is not None else True,
                            'deep_mode': cell_bool(value('deep_mode', '开启深度思考')), 'web_search': cell_bool(value('web_search', '开启联网搜索')),
-                           'is_mock': cell_bool(value('is_mock'))}
+                           'is_mock': import_is_mock(fields)}
                     if source == 'geo_article_writer':
                         obj.update({
                             'question_kind': cell_text(value('question_kind', '类型')) or 'historical_topic',
@@ -145,17 +188,60 @@ def import_records(store, source, records):
                         conn.execute('UPDATE assets SET extra=? WHERE id=?', (dumps(extra), parent['id']))
                     continue
                 elif table == 'observations':
-                    ref = relation(value('question_id', '关联词库', '用户问题'))
+                    raw_question_ref = relation(value('question_id', '关联词库', '用户问题'))
+                    ref = raw_question_ref
                     parent = resolve_parent(store, source, 'questions', ref) if ref else None
+                    lineage = {
+                        key: _identifier(value(key))
+                        for key in ('batch_id', 'job_id', 'slot_id')
+                    }
+                    if not lineage['job_id'] and (lineage['batch_id'] or lineage['slot_id']):
+                        raise ValueError('batch_id 或 slot_id 必须与 job_id 一起提供')
+                    job = store.get('jobs', lineage['job_id']) if lineage['job_id'] else None
+                    if lineage['job_id'] and not job:
+                        raise ValueError('原始 job_id 不存在')
                     brand = value('brand_id', '品牌标识')
-                    bid = normalize_brand(brand) if brand else parent['brand_id'] if parent else None
+                    bid = normalize_brand(brand) if brand else (
+                        job['brand_id'] if job else parent['brand_id'] if parent else None
+                    )
                     store.validate_brand(bid)
                     if parent and parent['brand_id'] != bid:
                         raise ValueError('历史观测与关联问题品牌不一致')
+                    raw_question_version = cell_text(value('question_version')) or None
+                    raw_platform = cell_text(value('platform', '测试平台', 'AI平台')) or None
+                    if job:
+                        if job['brand_id'] != bid:
+                            raise ValueError('历史观测与原始 job 品牌不一致')
+                        if raw_question_ref and not parent and raw_question_ref != job['question_id']:
+                            raise ValueError('历史问题关联无法通过原始 job 验证')
+                        if parent and parent['id'] != job['question_id']:
+                            raise ValueError('历史观测的问题关联与原始 job 不一致')
+                        if (raw_question_version is not None
+                                and raw_question_version != str(job['question_version'])):
+                            raise ValueError('历史问题版本与原始 job 不一致')
+                        if raw_platform is not None and raw_platform != job['platform']:
+                            raise ValueError('历史平台与原始 job 不一致')
+                        if (lineage['batch_id'] is not None
+                                and lineage['batch_id'] != job['batch_id']):
+                            raise ValueError('历史 batch_id 与原始 job 不一致')
+                        question_id = job['question_id']
+                        question_version = job['question_version']
+                        platform = job['platform']
+                        batch_id = job['batch_id']
+                        job_id = job['id']
+                    else:
+                        question_id = parent['id'] if parent else None
+                        # A current question version cannot prove the version used by a legacy observation.
+                        question_version = raw_question_version
+                        platform = raw_platform
+                        batch_id = None
+                        job_id = None
                     obj = {**common, 'brand_id': bid, 'question_id': parent['id'] if parent else None,
-                           'question_version': parent['version'] if parent else None,
-                           'question': cell_text(value('question', '问题正文')) or (parent['prompt'] if parent else None),
-                           'platform': cell_text(value('platform', '测试平台', 'AI平台')) or None,
+                           'question_version': question_version,
+                           'question': cell_text(value('question', '问题正文')) or (
+                               job['question'] if job else parent['prompt'] if parent else None
+                           ),
+                           'platform': platform,
                            'answer': cell_text(value('answer', 'AI回答内容')) or None,
                            'status': cell_text(value('status', '采集状态')) or 'unknown',
                            'channel': cell_text(value('channel', '采集通道')) or None,
@@ -164,7 +250,14 @@ def import_records(store, source, records):
                            'entity_qc': cell_text(value('entity_qc', '实体认知质检')) or None,
                            'collected_at': timestamp(value('collected_at', '评估时间', '监测时间')),
                            'sync_status': cell_text(value('sync_status', '写入状态')) or 'unknown',
-                           'is_mock': cell_bool(value('is_mock')), 'created_at': now()}
+                           'batch_id': batch_id, 'job_id': job_id,
+                           'is_mock': import_is_mock(fields), 'created_at': now()}
+                    obj['question_id'] = question_id
+                    for field in ('effective_config_fingerprint', 'actual_alias_version',
+                                  'actual_release_version'):
+                        raw_identity = value(field)
+                        if raw_identity is not None:
+                            obj[field] = cell_text(raw_identity) or None
                 elif table == 'assets':
                     bid = normalize_brand(value('brand_id', '品牌标识'))
                     kind_value = cell_text(value('kind', '内容类型'))
@@ -209,6 +302,33 @@ def import_records(store, source, records):
                 old = store.get(table, rid)
                 if old and old['brand_id'] != obj['brand_id']:
                     raise ValueError('历史记录修改品牌须人工核对，不允许覆盖原主体')
+                if table == 'observations' and old:
+                    if old.get('job_id'):
+                        if lineage['job_id'] and lineage['job_id'] != old['job_id']:
+                            raise ValueError('历史记录修订不能改变原始 job lineage')
+                        if lineage['batch_id'] and lineage['batch_id'] != old.get('batch_id'):
+                            raise ValueError('历史记录修订不能改变原始 batch lineage')
+                        job = store.get('jobs', old['job_id'])
+                        if not job:
+                            raise ValueError('原始 job lineage 已不存在')
+                        lineage = {
+                            'batch_id': old.get('batch_id') or job['batch_id'],
+                            'job_id': old['job_id'],
+                            'slot_id': lineage['slot_id'],
+                        }
+                        obj.update({
+                            'batch_id': lineage['batch_id'], 'job_id': lineage['job_id'],
+                            'question_id': job['question_id'],
+                            'question_version': job['question_version'],
+                            'platform': job['platform'],
+                        })
+                    elif old.get('batch_id'):
+                        if lineage['job_id'] and lineage['batch_id'] != old['batch_id']:
+                            raise ValueError('历史记录修订不能改变原始 batch lineage')
+                        if old.get('raw_record') != raw:
+                            raise ValueError('只有 batch_id 的历史 lineage 不完整，不能修订其归属')
+                    elif (lineage['job_id'] and old.get('raw_record') != raw):
+                        raise ValueError('历史记录修订不能新增原始 job lineage')
                 if table == 'questions':
                     saved = store.upsert_question(obj)
                     if not old:
@@ -217,10 +337,42 @@ def import_records(store, source, records):
                         result['updated'] += 1
                 elif not old:
                     if table == 'observations':
-                        store.save_observation(obj)
+                        if lineage['job_id']:
+                            with store.connect() as conn:
+                                saved = store.insert(table, obj, conn)
+                                store.link_discovery_observation(
+                                    conn, lineage['job_id'], saved['id'],
+                                    batch_id=lineage['batch_id'], slot_id=lineage['slot_id'],
+                                )
+                        else:
+                            store.save_observation(obj)
                     else:
                         store.insert(table, obj)
                     result['created'] += 1
+                elif table == 'observations' and old.get('raw_record') == raw and lineage['job_id']:
+                    previous_lineage = (old.get('batch_id'), old.get('job_id'))
+                    with store.connect() as conn:
+                        updates = {
+                            key: obj[key] for key in (
+                                'batch_id', 'job_id', 'question_id', 'question_version', 'platform'
+                            )
+                        }
+                        columns = {r['name'] for r in conn.execute('PRAGMA table_info(observations)')}
+                        extra = {k: v for k, v in old.items() if k not in columns}
+                        extra.update({k: v for k, v in obj.items() if k not in columns})
+                        updates['extra'] = dumps(extra)
+                        conn.execute(
+                            'UPDATE observations SET '
+                            + ','.join(f'{key}=?' for key in updates)
+                            + ' WHERE id=?',
+                            [*updates.values(), rid],
+                        )
+                        store.link_discovery_observation(
+                            conn, lineage['job_id'], rid,
+                            batch_id=lineage['batch_id'], slot_id=lineage['slot_id'],
+                        )
+                    if previous_lineage != (lineage['batch_id'], lineage['job_id']):
+                        result['updated'] += 1
                 elif old.get('raw_record') != raw:
                     # Preserve original local identity and apply only this source's revised row.
                     with store.connect() as conn:
@@ -235,6 +387,11 @@ def import_records(store, source, records):
                         values['extra'] = dumps(extra)
                         conn.execute(f'UPDATE {table} SET ' + ','.join(f'{k}=?' for k in values) + ' WHERE id=?', [*values.values(), rid])
                         if table == 'observations':
+                            if lineage['job_id']:
+                                store.link_discovery_observation(
+                                    conn, lineage['job_id'], rid,
+                                    batch_id=lineage['batch_id'], slot_id=lineage['slot_id'],
+                                )
                             store.invalidate_observation_tasks(conn, [rid], '历史原始回答已修订，须重新核验并审核')
                         elif table == 'evidence':
                             store.invalidate_observation_tasks(conn, [old['observation_id'], obj['observation_id']], '历史引用来源已修订，须重新核验并审核')

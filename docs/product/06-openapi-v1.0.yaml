@@ -1,0 +1,2587 @@
+openapi: 3.1.0
+info:
+  title: GEO-Monitor-Agent Local Workbench API
+  version: 1.0.0
+  description: >
+    V1.0 contract. Existing routes are compatibility surface from the accessible
+    main-branch snapshot. Routes that exist only in the current local worktree are
+    marked x-contract-status: existing-local-worktree and are described from the
+    real route, DTO and response-building code in workbench/api.py. Proposed routes
+    are explicitly marked with x-contract-status: proposed and are not implemented
+    merely by this document.
+servers:
+  - url: /
+    description: Local-only service, normally http://127.0.0.1:8765
+tags:
+  - name: system
+  - name: monitoring
+  - name: observations
+  - name: diagnoses
+  - name: tasks
+  - name: knowledge
+  - name: imports
+  - name: materials
+  - name: website-seo
+  - name: discovery
+  - name: audiences
+  - name: intents
+  - name: optimization-units
+  - name: opportunities
+  - name: content
+  - name: publications
+paths:
+  /api/health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Read API and worker health
+      x-contract-status: existing-main-snapshot
+      responses:
+        "200": {description: Health state, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/brands:
+    get:
+      tags: [system]
+      operationId: listBrands
+      summary: List configured brands
+      x-contract-status: existing-main-snapshot
+      responses:
+        "200": {description: Brand list, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Brand"}}}}}
+  /api/capabilities:
+    get:
+      tags: [system]
+      operationId: getCapabilities
+      summary: Read platform, catalog and sync capabilities
+      x-contract-status: existing-main-snapshot
+      responses:
+        "200": {description: Capability snapshot, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/catalog/refresh:
+    post:
+      tags: [system]
+      operationId: refreshCatalog
+      summary: Refresh remote question catalog
+      description: Explicit user action; reads configured remote source.
+      x-contract-status: existing-main-snapshot
+      responses:
+        "200": {description: Refreshed catalog state, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+        "503": {$ref: "#/components/responses/ServiceError"}
+  /api/questions:
+    get:
+      tags: [system]
+      operationId: listQuestions
+      summary: List locally stored questions
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {name: scene, in: query, schema: {type: string}}
+      responses:
+        "200": {description: Legacy raw array, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/overview:
+    get:
+      tags: [system]
+      operationId: getOverview
+      summary: Read workbench overview
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Overview, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/monitor/preflight:
+    post:
+      tags: [monitoring]
+      operationId: preflightMonitor
+      summary: Check monitor conditions without submitting questions
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MonitorRequest"}
+      responses:
+        "200": {description: Preflight result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/batches:
+    get:
+      tags: [monitoring]
+      operationId: listBatches
+      summary: List monitoring batches
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Legacy raw array, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+    post:
+      tags: [monitoring]
+      operationId: createBatch
+      summary: Persist a batch and jobs; worker executes asynchronously
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BatchRequest"}
+      responses:
+        "200": {description: Created or idempotently reused batch, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/batches/{batch_id}:
+    get:
+      tags: [monitoring]
+      operationId: getBatch
+      summary: Read batch and jobs
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BatchId"}
+      responses:
+        "200": {description: Batch detail, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /api/batches/{batch_id}/interrupt:
+    post:
+      tags: [monitoring]
+      operationId: interruptBatch
+      summary: Request batch interruption
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BatchId"}
+      responses:
+        "200": {description: Updated batch, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/batches/{batch_id}/retry:
+    post:
+      tags: [monitoring]
+      operationId: retryBatch
+      summary: Retry safely retryable failed capture jobs
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BatchId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RetryRequest"}
+      responses:
+        "200": {description: Retry batch, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/observations:
+    get:
+      tags: [observations]
+      operationId: listObservations
+      summary: List observations
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {name: platform, in: query, schema: {type: string}}
+        - {name: batch_id, in: query, schema: {type: string}}
+      responses:
+        "200": {description: Legacy raw array, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/observations/{observation_id}:
+    get:
+      tags: [observations]
+      operationId: getObservation
+      summary: Read observation with evidence and diagnoses
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/ObservationId"}
+      responses:
+        "200": {description: Observation detail, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /api/observations/{observation_id}/sync:
+    post:
+      tags: [observations]
+      operationId: retryObservationSync
+      summary: Retry remote sync without recollecting
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/ObservationId"}
+      responses:
+        "200": {description: Sync result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/observations/{observation_id}/review:
+    post:
+      tags: [observations]
+      operationId: reviewObservation
+      summary: Save manual observation review
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/ObservationId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ObservationReview"}
+      responses:
+        "200": {description: Reviewed observation, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/evidence/{evidence_id}/review:
+    post:
+      tags: [observations]
+      operationId: reviewEvidence
+      summary: Manually classify and verify evidence
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/EvidenceId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EvidenceReview"}
+      responses:
+        "200": {description: Reviewed evidence, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/diagnoses:
+    get:
+      tags: [diagnoses]
+      operationId: listDiagnoses
+      summary: List diagnoses
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Diagnosis list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/diagnoses/run:
+    post:
+      tags: [diagnoses]
+      operationId: runDiagnoses
+      summary: Run deterministic diagnostics
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DiagnosisRequest"}
+      responses:
+        "200": {description: Diagnosis result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/diagnoses/{diagnosis_id}/task:
+    post:
+      tags: [tasks]
+      operationId: createTaskFromDiagnosis
+      summary: Create a task from a diagnosis
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/DiagnosisId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskRequest"}
+      responses:
+        "200": {description: Task, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /api/content-strategy:
+    get:
+      tags: [diagnoses]
+      operationId: listContentStrategies
+      summary: List strategy ideas
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Strategy list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/content-strategy/generate:
+    post:
+      tags: [diagnoses]
+      operationId: generateContentStrategy
+      summary: Generate strategy ideas
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ContentStrategyRequest"}
+      responses:
+        "200": {description: Strategy result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/content-strategy/{idea_id}/update:
+    post:
+      tags: [diagnoses]
+      operationId: updateContentStrategy
+      summary: Update and review a strategy idea
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {name: idea_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StrategyIdeaUpdateRequest"}
+      responses:
+        "200": {description: Updated idea, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/content-strategy/{idea_id}/task:
+    post:
+      tags: [tasks]
+      operationId: createTaskFromStrategy
+      summary: Create task from approved strategy idea
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {name: idea_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Task, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/tasks:
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      summary: List tasks
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Task list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/tasks/{task_id}:
+    get:
+      tags: [tasks]
+      operationId: getTask
+      summary: Read task with events, executions and retests
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/TaskId"}
+      responses:
+        "200": {description: Task detail, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /api/tasks/{task_id}/transition:
+    post:
+      tags: [tasks]
+      operationId: transitionTask
+      summary: Transition task with optimistic version check
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/TaskId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TransitionRequest"}
+      responses:
+        "200": {description: Updated task, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/tasks/{task_id}/handoff:
+    get:
+      tags: [tasks]
+      operationId: getTaskHandoff
+      summary: Export approved Writer handoff package
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/TaskId"}
+      responses:
+        "200": {description: Versioned handoff package, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/tasks/{task_id}/plan:
+    post:
+      tags: [tasks]
+      operationId: updateTaskPlan
+      summary: Update task plan and fact anchors
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/TaskId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskPlanRequest"}
+      responses:
+        "200": {description: Updated task, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/tasks/{task_id}/execution:
+    post:
+      tags: [tasks]
+      operationId: recordTaskExecution
+      summary: Record execution result
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/TaskId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExecutionRequest"}
+      responses:
+        "200": {description: Execution, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/tasks/{task_id}/retest:
+    post:
+      tags: [tasks]
+      operationId: createTaskRetest
+      summary: Link baseline and follow-up observations
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/TaskId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RetestRequest"}
+      responses:
+        "200": {description: Retest, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/facts:
+    get:
+      tags: [knowledge]
+      operationId: listFacts
+      summary: List facts
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Fact list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+    post:
+      tags: [knowledge]
+      operationId: createFact
+      summary: Create fact
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/FactRequest"}
+      responses:
+        "200": {description: Fact, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/facts/{fact_id}/update:
+    post:
+      tags: [knowledge]
+      operationId: updateFact
+      summary: Update fact and invalidate dependent approvals
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {name: fact_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/FactRequest"}
+      responses:
+        "200": {description: Updated fact, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/fact-candidates:
+    get:
+      tags: [knowledge]
+      operationId: listFactCandidates
+      summary: List fact candidates
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {name: status, in: query, schema: {type: string, enum: [pending, accepted, rejected, all], default: pending}}
+      responses:
+        "200": {description: Candidate list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/fact-candidates/scan:
+    post:
+      tags: [knowledge]
+      operationId: scanFactCandidates
+      summary: Scan authorized local sources
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BrandRequest"}
+      responses:
+        "200": {description: Scan result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/fact-candidates/{candidate_id}/accept:
+    post:
+      tags: [knowledge]
+      operationId: acceptFactCandidate
+      summary: Accept candidate as draft fact
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {name: candidate_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/FactCandidateAcceptRequest"}
+      responses:
+        "200": {description: Candidate and fact, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/fact-candidates/{candidate_id}/reject:
+    post:
+      tags: [knowledge]
+      operationId: rejectFactCandidate
+      summary: Reject fact candidate
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {name: candidate_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Candidate, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/assets:
+    get:
+      tags: [knowledge]
+      operationId: listAssets
+      summary: List assets
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Asset list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+    post:
+      tags: [knowledge]
+      operationId: createAsset
+      summary: Create asset
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AssetRequest"}
+      responses:
+        "200": {description: Asset, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/assets/{asset_id}/update:
+    post:
+      tags: [knowledge]
+      operationId: updateAsset
+      summary: Update asset without changing its brand
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {name: asset_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AssetRequest"}
+      responses:
+        "200": {description: Updated asset, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/import:
+    post:
+      tags: [imports]
+      operationId: importHistory
+      summary: Import historical records into local SQLite
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ImportRequest"}
+      responses:
+        "200": {description: Import result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/import/quarantine:
+    get:
+      tags: [imports]
+      operationId: listImportQuarantine
+      summary: List quarantined import rows
+      x-contract-status: existing-main-snapshot
+      responses:
+        "200": {description: Quarantine list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/sync:
+    get:
+      tags: [imports]
+      operationId: listSyncStatus
+      summary: Read observation sync attempts
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Sync status list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/material-imports:
+    get:
+      tags: [materials]
+      operationId: listMaterialImports
+      summary: List material import batches
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Batch list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/material-imports/model-config:
+    get:
+      tags: [materials]
+      operationId: getMaterialModelConfig
+      summary: Read non-secret model configuration status
+      x-contract-status: existing-main-snapshot
+      responses:
+        "200": {description: Configuration state, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/material-imports/local:
+    post:
+      tags: [materials]
+      operationId: importLocalMaterials
+      summary: Import local files
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MaterialLocalRequest"}
+      responses:
+        "200": {description: Import result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "413": {$ref: "#/components/responses/PayloadTooLarge"}
+  /api/material-imports/website:
+    post:
+      tags: [materials]
+      operationId: importWebsiteMaterials
+      summary: Import materials from a website
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WebsiteScanRequest"}
+      responses:
+        "200": {description: Import result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/material-imports/{batch_id}:
+    get:
+      tags: [materials]
+      operationId: getMaterialImport
+      summary: Read material import batch
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BatchId"}
+      responses:
+        "200": {description: Import detail, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/material-imports/{batch_id}/review:
+    post:
+      tags: [materials]
+      operationId: reviewMaterialImport
+      summary: Review selected assets and facts
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BatchId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MaterialReviewRequest"}
+      responses:
+        "200": {description: Review result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/material-imports/{batch_id}/analyze:
+    post:
+      tags: [materials]
+      operationId: analyzeMaterialImport
+      summary: Analyze selected material sources after explicit confirmation
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BatchId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/MaterialAnalyzeRequest"}
+      responses:
+        "200": {description: Analysis result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/website-seo/scans:
+    get:
+      tags: [website-seo]
+      operationId: listWebsiteScans
+      summary: List website SEO scans
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+      responses:
+        "200": {description: Scan list, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+    post:
+      tags: [website-seo]
+      operationId: createWebsiteScan
+      summary: Scan a website; SSRF controls are mandatory
+      x-contract-status: existing-main-snapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WebsiteScanRequest"}
+      responses:
+        "200": {description: Scan result, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/website-seo/scans/{scan_id}:
+    get:
+      tags: [website-seo]
+      operationId: getWebsiteScan
+      summary: Read website SEO scan
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {name: scan_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Scan detail, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/website-seo/scans/{scan_id}/task:
+    post:
+      tags: [website-seo, tasks]
+      operationId: createTaskFromWebsiteFinding
+      summary: Create pending-review task from scan finding
+      x-contract-status: existing-main-snapshot
+      parameters:
+        - {name: scan_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WebsiteTaskRequest"}
+      responses:
+        "200": {description: Task, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/discovery/registry:
+    get:
+      tags: [discovery]
+      operationId: getDiscoveryRegistry
+      summary: Read discovery metrics registry pointer snapshot
+      description: >
+        Returns config/discovery_metrics_registry.json as loaded by the runtime
+        loader. Only active release pointers are exposed; release payloads and
+        release history stay internal. A registry load or validation failure is
+        reported as 503 and never downgraded to an empty registry.
+      x-contract-status: existing-local-worktree
+      responses:
+        "200":
+          description: Registry pointer snapshot
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveryMetricsRegistry"}
+        "503": {$ref: "#/components/responses/ServiceError"}
+  /api/discovery/windows:
+    get:
+      tags: [discovery]
+      operationId: listDiscoveryWindows
+      summary: List closed discovery windows available for comparison
+      description: >
+        Read-only. Returns closed windows of the requested brand inside the
+        current space (demo or production batch scope) and never returns
+        observations. Coverage counters come from the authoritative runtime
+        coverage function and are reduced to the documented summary fields.
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {$ref: "#/components/parameters/DiscoveryBrandId"}
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of windows returned.
+          schema: {type: integer, minimum: 1, maximum: 50, default: 50}
+      responses:
+        "200":
+          description: Closed windows for one brand
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveryWindowList"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+        "503": {$ref: "#/components/responses/ServiceError"}
+  /api/discovery/windows/{window_id}/coverage:
+    get:
+      tags: [discovery]
+      operationId: getDiscoveryWindowCoverage
+      summary: Read one discovery window coverage snapshot
+      description: >
+        Read-only. For a closed window the frozen coverage snapshot is returned
+        together with its digest; for an open window coverage is derived from
+        slots and attempts. A window that does not exist in the current space is
+        a 404, not an empty coverage document.
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: window_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Window coverage
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveryWindowCoverage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/ServiceError"}
+  /api/discovery/windows/compare:
+    get:
+      tags: [discovery]
+      operationId: compareDiscoveryWindows
+      summary: Compare two frozen discovery windows descriptively
+      description: >
+        Read-only descriptive comparison of two frozen cohorts. Before generating
+        any rate the route verifies window ordering and non-overlap, closed status,
+        frozen release identity, coverage digest, frozen slot snapshot, attempt and
+        observation lineage, answer digest and position identity. Any gap returns
+        status not_comparable, not_published or insufficient_data with reason_codes
+        instead of a fabricated metric. Results are descriptive only and are not
+        causal effect estimates.
+      x-contract-status: existing-local-worktree
+      parameters:
+        - name: before_window_id
+          in: query
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: after_window_id
+          in: query
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        "200":
+          description: Comparison or an explicit non-comparable status
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveryWindowComparison"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+        "503": {$ref: "#/components/responses/ServiceError"}
+  /api/discovery/metrics:
+    get:
+      tags: [discovery]
+      operationId: getDiscoveryMetrics
+      summary: Read Registry-driven discovery baseline metrics
+      description: >
+        Single authoritative metrics path: registry inputs, observation adapters,
+        deterministic in-memory aggregation and the shared JSON contract. The route
+        never recomputes metrics from a different rule set and never writes. Window
+        semantics are [start_at, end_at). Unknown brand, invalid timestamps,
+        inverted ranges and unknown platforms are 422.
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {$ref: "#/components/parameters/DiscoveryBrandId"}
+        - {$ref: "#/components/parameters/DiscoveryStartAt"}
+        - {$ref: "#/components/parameters/DiscoveryEndAt"}
+        - {$ref: "#/components/parameters/DiscoveryPlatforms"}
+      responses:
+        "200":
+          description: Baseline metrics document
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveryMetricsResponse"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+        "503": {$ref: "#/components/responses/ServiceError"}
+  /api/discovery/opportunities:
+    get:
+      tags: [discovery]
+      operationId: listDiscoveryOpportunities
+      summary: Project discovery opportunities from the same metrics path
+      description: >
+        Read-only projection built on the metrics response returned by the same
+        authoritative path, plus brand accuracy evidence and the approved
+        competitor registry. At most one platform may be requested so that every
+        comparable cohort keeps a single platform scope. Unavailable competitor or
+        evidence sources are reported through status and reason_codes rather than
+        being silently dropped.
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {$ref: "#/components/parameters/DiscoveryBrandId"}
+        - {$ref: "#/components/parameters/DiscoveryStartAt"}
+        - {$ref: "#/components/parameters/DiscoveryEndAt"}
+        - {$ref: "#/components/parameters/DiscoveryPlatforms"}
+      responses:
+        "200":
+          description: Opportunity projection
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveryOpportunitiesResponse"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+        "503": {$ref: "#/components/responses/ServiceError"}
+  /api/discovery/opportunities/{opportunity_id}/task:
+    post:
+      tags: [discovery, tasks]
+      operationId: createTaskFromDiscoveryOpportunity
+      summary: Adopt one discovery opportunity as a pending-review task
+      description: >
+        The opportunity is re-projected inside a write transaction; the request
+        only succeeds when the opportunity still resolves to exactly one object
+        under the current evidence. An adoption snapshot (schema_version 1) is
+        stored under extra.discovery_opportunity with snapshot_sha256, and the task
+        is created as pending_review. The required expected_projection_digest is
+        checked against a server-side re-projection before any write. Content
+        actions start with fact_gate blocked. Re-posting the same opportunity and
+        action type returns the existing task when the snapshot digest is unchanged.
+        If optimization_unit_id is supplied, the task snapshot, task row, Unit link,
+        and tasks_linked event commit in one transaction. action_type is validated
+        against the per-opportunity-type allowlist.
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: opportunity_id, in: path, required: true, schema: {type: string}}
+        - {$ref: "#/components/parameters/DiscoveryBrandId"}
+        - {$ref: "#/components/parameters/DiscoveryStartAt"}
+        - {$ref: "#/components/parameters/DiscoveryEndAt"}
+        - {$ref: "#/components/parameters/DiscoveryPlatforms"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DiscoveryOpportunityTaskRequest"}
+      responses:
+        "200":
+          description: Task row decoded from the database plus computed fact_gate
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiscoveryOpportunityTask"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+        "503": {$ref: "#/components/responses/ServiceError"}
+  /api/audiences:
+    get:
+      tags: [audiences]
+      operationId: listAudiences
+      summary: List target audiences
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: Paginated audience list, content: {application/json: {schema: {$ref: "#/components/schemas/PageAudience"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+    post:
+      tags: [audiences]
+      operationId: createAudience
+      summary: Create target audience
+      x-contract-status: existing-local-worktree
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AudienceCreate"}
+      responses:
+        "201": {description: Created audience, content: {application/json: {schema: {$ref: "#/components/schemas/Audience"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /api/audiences/{audience_id}:
+    get:
+      tags: [audiences]
+      operationId: getAudience
+      summary: Read target audience
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: audience_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Audience, content: {application/json: {schema: {$ref: "#/components/schemas/Audience"}}}}
+    patch:
+      tags: [audiences]
+      operationId: updateAudience
+      summary: Update target audience with optimistic locking
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: audience_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AudienceUpdate"}
+      responses:
+        "200": {description: Updated audience, content: {application/json: {schema: {$ref: "#/components/schemas/Audience"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/intents:
+    get:
+      tags: [intents]
+      operationId: listIntents
+      summary: List user intents
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: Paginated intent list, content: {application/json: {schema: {$ref: "#/components/schemas/PageIntent"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+    post:
+      tags: [intents]
+      operationId: createIntent
+      summary: Create user intent
+      x-contract-status: existing-local-worktree
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/IntentCreate"}
+      responses:
+        "201": {description: Created intent, content: {application/json: {schema: {$ref: "#/components/schemas/Intent"}}}}
+  /api/intents/{intent_id}:
+    get:
+      tags: [intents]
+      operationId: getIntent
+      summary: Read intent and question coverage
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: intent_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Intent detail, content: {application/json: {schema: {$ref: "#/components/schemas/Intent"}}}}
+    patch:
+      tags: [intents]
+      operationId: updateIntent
+      summary: Update intent with optimistic locking
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: intent_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/IntentUpdate"}
+      responses:
+        "200": {description: Updated intent, content: {application/json: {schema: {$ref: "#/components/schemas/Intent"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/intents/{intent_id}/questions:
+    post:
+      tags: [intents]
+      operationId: linkQuestionToIntent
+      summary: Add versioned question-to-intent mapping
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: intent_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/IntentQuestionLinkCreate"}
+      responses:
+        "201": {description: Mapping created, content: {application/json: {schema: {$ref: "#/components/schemas/IntentQuestionMapping"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/intents/{intent_id}/questions/{question_id}:
+    delete:
+      tags: [intents]
+      operationId: unlinkQuestionFromIntent
+      summary: Remove mapping without deleting question or observations
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: intent_id, in: path, required: true, schema: {type: string}}
+        - {name: question_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "204": {description: Mapping removed}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/optimization-units:
+    get:
+      tags: [optimization-units]
+      operationId: listOptimizationUnits
+      summary: List optimization units
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {$ref: "#/components/parameters/Limit"}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+        - name: status
+          in: query
+          schema: {type: string, enum: [draft, active, paused, completed, archived]}
+      responses:
+        "200": {description: Paginated units, content: {application/json: {schema: {$ref: "#/components/schemas/PageOptimizationUnit"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+    post:
+      tags: [optimization-units]
+      operationId: createOptimizationUnit
+      summary: Create optimization unit
+      x-contract-status: existing-local-worktree
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OptimizationUnitCreate"}
+      responses:
+        "201": {description: Created unit, content: {application/json: {schema: {$ref: "#/components/schemas/OptimizationUnit"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/optimization-units/{unit_id}:
+    get:
+      tags: [optimization-units]
+      operationId: getOptimizationUnit
+      summary: Read optimization unit
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Unit detail, content: {application/json: {schema: {$ref: "#/components/schemas/OptimizationUnit"}}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+    patch:
+      tags: [optimization-units]
+      operationId: updateOptimizationUnit
+      summary: Update draft/editable unit fields
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OptimizationUnitUpdate"}
+      responses:
+        "200": {description: Updated unit, content: {application/json: {schema: {$ref: "#/components/schemas/OptimizationUnit"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/optimization-units/{unit_id}/transition:
+    post:
+      tags: [optimization-units]
+      operationId: transitionOptimizationUnit
+      summary: Change optimization unit lifecycle state
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UnitTransition"}
+      responses:
+        "200": {description: Updated unit, content: {application/json: {schema: {$ref: "#/components/schemas/OptimizationUnit"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/optimization-units/{unit_id}/timeline:
+    get:
+      tags: [optimization-units]
+      operationId: getOptimizationUnitTimeline
+      summary: Read unit event timeline
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Timeline, content: {application/json: {schema: {$ref: "#/components/schemas/GenericArray"}}}}
+  /api/optimization-units/{unit_id}/questions/{question_id}/review:
+    post:
+      tags: [optimization-units]
+      operationId: reviewOptimizationUnitQuestion
+      summary: Review a stale question mapping to the current version
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+        - {name: question_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/QuestionScopeReviewRequest"}
+      responses:
+        "200": {description: Updated unit, content: {application/json: {schema: {$ref: "#/components/schemas/OptimizationUnit"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/optimization-units/{unit_id}/intents:
+    post:
+      tags: [optimization-units]
+      operationId: linkOptimizationUnitIntent
+      summary: Link an active intent to the unit
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/IntentLinkRequest"}
+      responses:
+        "200": {description: Updated unit, content: {application/json: {schema: {$ref: "#/components/schemas/OptimizationUnit"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/optimization-units/{unit_id}/intents/{intent_id}:
+    delete:
+      tags: [optimization-units]
+      operationId: unlinkOptimizationUnitIntent
+      summary: Remove an intent association
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+        - {name: intent_id, in: path, required: true, schema: {type: string}}
+        - {name: expected_version, in: query, required: true, schema: {type: integer, minimum: 1}}
+        - {name: actor_label, in: query, required: true, schema: {type: string}}
+      responses:
+        "204": {description: Removed}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /api/optimization-units/{unit_id}/tasks:
+    post:
+      tags: [optimization-units]
+      operationId: linkOptimizationUnitTask
+      summary: Associate a task with the unit
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskAssociationRequest"}
+      responses:
+        "200": {description: Updated unit, content: {application/json: {schema: {$ref: "#/components/schemas/OptimizationUnit"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/optimization-units/{unit_id}/tasks/{task_id}:
+    delete:
+      tags: [optimization-units]
+      operationId: unlinkOptimizationUnitTask
+      summary: Remove a task association
+      x-contract-status: existing-local-worktree
+      parameters:
+        - {name: unit_id, in: path, required: true, schema: {type: string}}
+        - {name: task_id, in: path, required: true, schema: {type: string}}
+        - {name: expected_version, in: query, required: true, schema: {type: integer, minimum: 1}}
+        - {name: actor_label, in: query, required: true, schema: {type: string}}
+      responses:
+        "204": {description: Removed}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /api/opportunities:
+    get:
+      tags: [opportunities]
+      operationId: listOpportunityProjections
+      summary: Query dynamic opportunity projections
+      x-contract-status: proposed
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {name: optimization_unit_id, in: query, schema: {type: string}}
+        - {name: kind, in: query, schema: {type: string}}
+        - {name: adoptable, in: query, schema: {type: boolean}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: Paginated projections, content: {application/json: {schema: {$ref: "#/components/schemas/PageOpportunity"}}}}
+  /api/opportunities/{opportunity_key}:
+    get:
+      tags: [opportunities]
+      operationId: getOpportunityProjection
+      summary: Read opportunity and evidence
+      x-contract-status: proposed
+      parameters:
+        - {name: opportunity_key, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Projection, content: {application/json: {schema: {$ref: "#/components/schemas/Opportunity"}}}}
+  /api/opportunities/{opportunity_key}/adopt:
+    post:
+      tags: [opportunities, tasks]
+      operationId: adoptOpportunity
+      summary: Adopt current projection and atomically create task snapshot
+      x-contract-status: proposed
+      parameters:
+        - {name: opportunity_key, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OpportunityAdoption"}
+      responses:
+        "201": {description: Task and immutable snapshot, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/content-documents:
+    get:
+      tags: [content]
+      operationId: listContentDocuments
+      summary: List versioned content documents
+      x-contract-status: proposed
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: Paginated documents, content: {application/json: {schema: {$ref: "#/components/schemas/PageContentDocument"}}}}
+    post:
+      tags: [content]
+      operationId: createContentDocument
+      summary: Create content document
+      x-contract-status: proposed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ContentDocumentCreate"}
+      responses:
+        "201": {description: Created document, content: {application/json: {schema: {$ref: "#/components/schemas/ContentDocument"}}}}
+  /api/content-documents/{document_id}:
+    get:
+      tags: [content]
+      operationId: getContentDocument
+      summary: Read document and immutable versions
+      x-contract-status: proposed
+      parameters:
+        - {name: document_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Document, content: {application/json: {schema: {$ref: "#/components/schemas/ContentDocument"}}}}
+  /api/content-documents/{document_id}/versions:
+    post:
+      tags: [content]
+      operationId: createContentVersion
+      summary: Create immutable content version
+      x-contract-status: proposed
+      parameters:
+        - {name: document_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ContentVersionCreate"}
+      responses:
+        "201": {description: Immutable version, content: {application/json: {schema: {$ref: "#/components/schemas/ContentVersion"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /api/content-versions/{version_id}:
+    get:
+      tags: [content]
+      operationId: getContentVersion
+      summary: Read immutable content version
+      x-contract-status: proposed
+      parameters:
+        - {name: version_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Content version, content: {application/json: {schema: {$ref: "#/components/schemas/ContentVersion"}}}}
+  /api/content-versions/{version_id}/fact-gate:
+    post:
+      tags: [content]
+      operationId: runContentFactGate
+      summary: Run deterministic fact gate
+      x-contract-status: proposed
+      parameters:
+        - {name: version_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Fact gate result, content: {application/json: {schema: {$ref: "#/components/schemas/FactGateResult"}}}}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/content-versions/{version_id}/reviews:
+    post:
+      tags: [content]
+      operationId: reviewContentVersion
+      summary: Record review bound to content hash
+      x-contract-status: proposed
+      parameters:
+        - {name: version_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ContentReviewCreate"}
+      responses:
+        "201": {description: Review record, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /api/publications:
+    get:
+      tags: [publications]
+      operationId: listPublications
+      summary: List manual publication records
+      x-contract-status: proposed
+      parameters:
+        - {$ref: "#/components/parameters/BrandId"}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200": {description: Paginated publications, content: {application/json: {schema: {$ref: "#/components/schemas/PagePublication"}}}}
+    post:
+      tags: [publications]
+      operationId: createPublication
+      summary: Create publication plan for approved content version
+      x-contract-status: proposed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PublicationCreate"}
+      responses:
+        "201": {description: Publication, content: {application/json: {schema: {$ref: "#/components/schemas/Publication"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+  /api/publications/{publication_id}:
+    get:
+      tags: [publications]
+      operationId: getPublication
+      summary: Read publication and attempts
+      x-contract-status: proposed
+      parameters:
+        - {name: publication_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: Publication detail, content: {application/json: {schema: {$ref: "#/components/schemas/Publication"}}}}
+  /api/publications/{publication_id}/attempts:
+    post:
+      tags: [publications]
+      operationId: createPublicationAttempt
+      summary: Record manual publication attempt
+      x-contract-status: proposed
+      parameters:
+        - {name: publication_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PublicationAttemptCreate"}
+      responses:
+        "201": {description: Attempt, content: {application/json: {schema: {$ref: "#/components/schemas/GenericObject"}}}}
+  /api/publications/{publication_id}/confirm:
+    post:
+      tags: [publications]
+      operationId: confirmPublication
+      summary: Record manually verified publication result
+      x-contract-status: proposed
+      parameters:
+        - {name: publication_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PublicationConfirm"}
+      responses:
+        "200": {description: Updated publication, content: {application/json: {schema: {$ref: "#/components/schemas/Publication"}}}}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/BusinessError"}
+components:
+  parameters:
+    BrandId:
+      name: brand_id
+      in: query
+      required: false
+      schema: {$ref: "#/components/schemas/BrandId"}
+    BatchId:
+      name: batch_id
+      in: path
+      required: true
+      schema: {type: string}
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      schema: {type: string}
+    ObservationId:
+      name: observation_id
+      in: path
+      required: true
+      schema: {type: string}
+    EvidenceId:
+      name: evidence_id
+      in: path
+      required: true
+      schema: {type: string}
+    DiagnosisId:
+      name: diagnosis_id
+      in: path
+      required: true
+      schema: {type: string}
+    Limit:
+      name: limit
+      in: query
+      description: "The generated runtime OpenAPI schema MUST declare the same minimum, maximum and default; Service-side bounds validation is kept as defence in depth."
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+    Cursor:
+      name: cursor
+      in: query
+      description: "Omitting the parameter is legal (required=false), but the runtime schema MUST be a plain non-nullable string with no null branch and no default: null."
+      schema: {type: string}
+    DiscoveryBrandId:
+      name: brand_id
+      in: query
+      required: true
+      description: Configured brand ID whose published discovery artifacts are read.
+      schema: {type: string}
+    DiscoveryStartAt:
+      name: start_at
+      in: query
+      required: false
+      description: Timezone-aware ISO 8601 inclusive lower bound.
+      schema: {type: [string, "null"], format: date-time}
+    DiscoveryEndAt:
+      name: end_at
+      in: query
+      required: false
+      description: Timezone-aware ISO 8601 exclusive upper bound.
+      schema: {type: [string, "null"], format: date-time}
+    DiscoveryPlatforms:
+      name: platforms
+      in: query
+      required: false
+      description: >
+        Repeatable platform filter. Every value must be a platform that the
+        published fixed question set or exploration queue declares.
+      style: form
+      explode: true
+      schema: {type: array, items: {type: string}}
+  responses:
+    Conflict:
+      description: Version, snapshot, idempotency or state conflict
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApiError"}
+    BusinessError:
+      description: Validation or business guard failure
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApiError"}
+    NotFound:
+      description: Resource not found in this workspace
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApiError"}
+    ServiceError:
+      description: Local database or external service unavailable
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApiError"}
+    PayloadTooLarge:
+      description: Request body exceeds configured limit
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ApiError"}
+  schemas:
+    BrandId:
+      type: string
+      enum: [hongdetang, hepu, mediste]
+    Brand:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/BrandId"}
+        name: {type: string}
+        color: {type: string}
+      required: [id, name]
+    GenericObject:
+      type: object
+      additionalProperties: true
+    GenericArray:
+      type: array
+      items: {type: object, additionalProperties: true}
+    ApiError:
+      type: object
+      properties:
+        detail: {type: string}
+        code: {type: string}
+        reason_code:
+          type: string
+          description: |
+            Machine-readable rejection reason for guarded resources. Stage D uses:
+            environment_unknown, environment_mismatch, code_conflict, field_invalid,
+            actor_label_missing, state_transition_invalid, frozen_field_immutable,
+            baseline_incomplete, baseline_out_of_scope, baseline_stale,
+            question_version_stale, identity_mismatch, intent_missing,
+            intent_not_linkable, reason_required, baseline_coverage_incomplete,
+            acceptance_incomplete, criterion_failed, criterion_target_missing,
+            review_required, review_rejected, waiver_limit_exceeded,
+            waiver_review_required, retest_insufficient, sample_size_insufficient,
+            metric_not_met, metric_value_invalid, evidence_missing,
+            evidence_freeze_missing, evidence_changed, snapshot_digest_mismatch,
+            timestamp_unparseable, api_contract.
+        request_id: {type: string}
+        retryable: {type: boolean}
+        field_errors:
+          type: array
+          items: {$ref: "#/components/schemas/FieldError"}
+      required: [detail]
+    FieldError:
+      type: object
+      properties:
+        field: {type: string}
+        message: {type: string}
+      required: [field, message]
+    MonitorRequest:
+      type: object
+      additionalProperties: false
+      required: [brand_ids, platforms]
+      properties:
+        brand_ids: {type: array, minItems: 1, items: {$ref: "#/components/schemas/BrandId"}}
+        platforms: {type: array, minItems: 1, items: {type: string}}
+        scene: {type: [string, "null"]}
+        mode: {type: string, enum: [web, api, mixed], default: web}
+        sync_remote: {type: [boolean, "null"], default: null}
+    BatchRequest:
+      allOf:
+        - {$ref: "#/components/schemas/MonitorRequest"}
+        - type: object
+          required: [idempotency_key]
+          properties:
+            idempotency_key: {type: string, minLength: 1, maxLength: 160}
+    RetryRequest:
+      type: object
+      required: [idempotency_key]
+      properties:
+        idempotency_key: {type: string, minLength: 1, maxLength: 160}
+    DiagnosisRequest:
+      type: object
+      properties:
+        brand_id:
+          anyOf:
+            - {$ref: "#/components/schemas/BrandId"}
+            - {type: "null"}
+    BrandRequest:
+      type: object
+      required: [brand_id]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+    TaskRequest:
+      type: object
+      properties:
+        action_type: {type: [string, "null"]}
+    DiscoveryOpportunityTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [action_type, expected_projection_digest]
+      properties:
+        action_type:
+          type: string
+          enum: [create_article, update_article, improve_product, verify_credentials, optimize_faq, competitor_diagnosis, supplement_sources, continue_observing, no_action, publish_existing, organize_topic, defer, optimize_website]
+        expected_projection_digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+        optimization_unit_id: {type: [string, "null"], minLength: 1}
+    TransitionRequest:
+      type: object
+      required: [status, reason, version]
+      properties:
+        status: {type: string, enum: [pending_review, approved, in_progress, awaiting_acceptance, awaiting_retest, closed, deferred, rejected, blocked]}
+        reason: {type: string, minLength: 1, maxLength: 4000}
+        version: {type: integer, minimum: 1}
+    ExecutionRequest:
+      type: object
+      required: [summary]
+      properties:
+        summary: {type: string, minLength: 1, maxLength: 20000}
+        artifact_path: {type: [string, "null"]}
+        published_url: {type: [string, "null"], format: uri}
+        content_version: {type: [string, "null"]}
+        version_group: {type: [string, "null"]}
+    RetestRequest:
+      type: object
+      required: [baseline_observation_id, followup_observation_id]
+      properties:
+        baseline_observation_id: {type: string}
+        followup_observation_id: {type: string}
+        summary: {type: [string, "null"]}
+    FactRequest:
+      type: object
+      required: [brand_id, claim]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        subject: {type: [string, "null"]}
+        claim: {type: string, minLength: 1, maxLength: 20000}
+        source_url: {type: [string, "null"], format: uri}
+        source_note: {type: [string, "null"]}
+        status: {type: string, enum: [draft, verified], default: draft}
+        valid_until: {type: [string, "null"], format: date}
+    AssetRequest:
+      type: object
+      required: [brand_id, title, kind]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        title: {type: string, minLength: 1, maxLength: 1000}
+        url: {type: [string, "null"], format: uri}
+        body: {type: [string, "null"]}
+        kind: {type: string, enum: [article, product, faq, video]}
+        source_ownership: {type: string, enum: [unknown, owned, third_party], default: unknown}
+        updated_at: {type: [string, "null"], format: date-time}
+        status: {type: string, enum: [active, draft, archived], default: active}
+        review_due: {type: [string, "null"], format: date}
+        topic: {type: [string, "null"]}
+        user_questions: {type: [array, "null"], items: {type: string}, maxItems: 30}
+        key_information: {type: [array, "null"], items: {type: string}, maxItems: 30}
+        content_version: {type: [string, "null"]}
+        reviewed_fact_ids: {type: [array, "null"], items: {type: string}, maxItems: 50}
+        geo_citable: {type: [boolean, "null"]}
+        publications: {type: [array, "null"], items: {type: object}, maxItems: 50}
+    TaskPlanRequest:
+      type: object
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+        required_fact_ids: {type: array, items: {type: string}}
+        publish_query: {type: [string, "null"]}
+        publisher_mode: {type: [string, "null"], enum: [official, affiliated_distribution, null]}
+        content_job: {type: [string, "null"], enum: [brand_knowledge, consumer_education, channel_acquisition, manufacturing_service, null]}
+        conversion_owner: {type: [string, "null"], enum: [hongdetang, hepu, mediste, none, null]}
+        information_gain: {type: [string, "null"]}
+        content_brief: {type: [object, "null"], additionalProperties: true}
+    ObservationReview:
+      type: object
+      required: [reason]
+      properties:
+        category_terms: {type: array, items: {type: string}}
+        missing_product_fields: {type: array, items: {type: string}}
+        fact_conflicts: {type: array, items: {type: object, additionalProperties: {type: string}}}
+        reason: {type: string, minLength: 1}
+    EvidenceReview:
+      type: object
+      required: [verification_status, reason]
+      properties:
+        kind: {type: [string, "null"], enum: [candidate, body_link, citation, unknown, null]}
+        source_ownership: {type: [string, "null"], enum: [unknown, owned, third_party, null]}
+        answer_quote: {type: [string, "null"]}
+        verification_status: {type: string, enum: [unverified, verified, invalid, contradicted, broken]}
+        quote: {type: [string, "null"]}
+        reason: {type: string, minLength: 1}
+    ContentStrategyRequest:
+      type: object
+      required: [brand_id]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        objective: {type: string, enum: [brand_awareness, category_association, product_explanation, b2b_partnership, content_improvement], default: brand_awareness}
+        channels: {type: array, maxItems: 8, items: {type: string}}
+        max_tasks: {type: integer, minimum: 1, maximum: 10, default: 5}
+    StrategyIdeaUpdateRequest:
+      type: object
+      required: [title, action_type, priority, rationale, content_brief]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 300}
+        action_type: {type: string}
+        priority: {type: string, enum: [high, medium, low]}
+        rationale: {type: string, minLength: 1, maxLength: 4000}
+        content_brief: {type: object}
+        review_state: {type: string, enum: [pending_review, approved, rejected], default: pending_review}
+    ImportRequest:
+      type: object
+      required: [source]
+      properties:
+        source: {type: string, enum: [feishu_v1, feishu_v2, wecom, geo_article_writer, geo_writer_distribution, local_content_archive]}
+        records: {type: object, additionalProperties: {type: array}}
+    FactCandidateAcceptRequest:
+      type: object
+      properties:
+        subject: {type: [string, "null"]}
+        claim: {type: [string, "null"], minLength: 1, maxLength: 20000}
+    MaterialFileRequest:
+      type: object
+      required: [path, content_base64]
+      properties:
+        path: {type: string, minLength: 1, maxLength: 1024}
+        content_base64: {type: string, maxLength: 14000000}
+    MaterialLocalRequest:
+      type: object
+      required: [brand_id, files]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        files: {type: array, minItems: 1, maxItems: 100, items: {$ref: "#/components/schemas/MaterialFileRequest"}}
+    MaterialReviewRequest:
+      type: object
+      required: [decision]
+      properties:
+        asset_ids: {type: array, maxItems: 10000, items: {type: string}}
+        fact_ids: {type: array, maxItems: 10000, items: {type: string}}
+        decision: {type: string, enum: [accept, reject]}
+        confirm_updates: {type: boolean, default: false}
+    MaterialAnalyzeRequest:
+      type: object
+      properties:
+        confirm: {type: boolean, default: false}
+        source_ids: {type: array, maxItems: 100, items: {type: string}}
+    WebsiteScanRequest:
+      type: object
+      required: [brand_id, url]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        url: {type: string, minLength: 8, maxLength: 2048, format: uri}
+    WebsiteTaskRequest:
+      type: object
+      required: [finding_index]
+      properties:
+        finding_index: {type: integer, minimum: 0}
+    AudienceCreate:
+      type: object
+      required: [brand_id, name, definition, source_kind]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        name: {type: string, minLength: 1, maxLength: 200}
+        definition: {type: string, minLength: 1, maxLength: 4000}
+        code: {type: [string, "null"], maxLength: 100}
+        scenarios: {type: array, items: {type: string}}
+        needs: {type: array, items: {type: string}}
+        pain_points: {type: array, items: {type: string}}
+        decision_factors: {type: array, items: {type: string}}
+        evidence_summary: {type: object}
+        source_kind: {type: string, enum: [interview, analytics, business_hypothesis, other]}
+        source_note: {type: [string, "null"]}
+        evidence_status: {type: string, enum: [hypothesis, verified], default: hypothesis}
+        status: {type: string, enum: [draft, active, archived], default: draft, description: "archived is accepted only on PATCH; creating an archived audience is rejected"}
+    AudienceUpdate:
+      type: object
+      description: >-
+        PATCH contract. Only fields explicitly present in the JSON body are
+        applied; every omitted field keeps its stored value. It is deliberately
+        NOT an allOf of AudienceCreate: Create defaults (draft / hypothesis /
+        empty arrays) would otherwise silently overwrite stored state. `code`
+        is immutable and is not accepted (extra fields are rejected with 422).
+        `brand_id`, when supplied, is a scope assertion and MUST equal the
+        stored brand. `expected_version` is required for optimistic locking.
+        Array/object fields are NOT nullable: an explicit null is rejected with
+        422, an explicit [] or {} is a deliberate clear, and omitting the field
+        preserves its value. A PATCH with no update field (expected_version
+        alone, or only brand_id) is rejected with 422 and does not consume a
+        version. The generated runtime OpenAPI schema MUST use plain
+        array/object/string types with no `null` branch and no `default: null`
+        for these properties; omission is expressed by the property not being
+        in `required`. Only `source_note` is declared `[string, "null"]`.
+      required: [expected_version]
+      additionalProperties: false
+      properties:
+        expected_version: {type: integer, minimum: 1}
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        name: {type: string, minLength: 1, maxLength: 200}
+        definition: {type: string, minLength: 1, maxLength: 4000}
+        scenarios: {type: array, items: {type: string}}
+        needs: {type: array, items: {type: string}}
+        pain_points: {type: array, items: {type: string}}
+        decision_factors: {type: array, items: {type: string}}
+        evidence_summary: {type: object}
+        source_kind: {type: string, enum: [interview, analytics, business_hypothesis, other]}
+        source_note: {type: [string, "null"]}
+        evidence_status: {type: string, enum: [hypothesis, verified]}
+        status: {type: string, enum: [draft, active, archived]}
+    Audience:
+      allOf:
+        - {$ref: "#/components/schemas/AudienceCreate"}
+        - type: object
+          properties:
+            id: {type: string, readOnly: true}
+            code: {type: string, readOnly: true, description: "Immutable after creation; PATCH rejects code"}
+            evidence_status: {type: string, enum: [hypothesis, verified]}
+            is_verified: {type: boolean, description: "False for business hypotheses; a hypothesis MUST NOT be presented as verified research"}
+            version: {type: integer}
+            archived_at: {type: [string, "null"], format: date-time}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+    IntentCreate:
+      type: object
+      required: [brand_id, name, user_job, desired_outcome]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        name: {type: string, minLength: 1, maxLength: 200}
+        user_job: {type: string, minLength: 1, maxLength: 4000}
+        situation: {type: [string, "null"]}
+        desired_outcome: {type: string, minLength: 1, maxLength: 4000}
+        audience_ids: {type: array, items: {type: string}}
+        code: {type: [string, "null"], maxLength: 100}
+        category: {type: [string, "null"], maxLength: 100}
+        description: {type: [string, "null"]}
+        context: {type: object}
+        success_criteria: {type: object}
+        priority: {type: integer, minimum: 1, maximum: 5, default: 3}
+        source_type: {type: [string, "null"], maxLength: 100}
+        source_snapshot: {type: object}
+        status: {type: string, enum: [draft, active, paused, archived], default: draft, description: "archived is accepted only on PATCH; creating an archived intent is rejected"}
+    IntentUpdate:
+      type: object
+      description: >-
+        PATCH contract. Only fields explicitly present in the JSON body are
+        applied. `audience_ids` absent means "leave all existing links
+        untouched"; a submitted list is reconciled as a diff (only genuinely new
+        links are added, only explicitly released links are removed, links to
+        archived audiences are preserved as history). `code` is immutable and
+        is not accepted. `brand_id` is an optional scope assertion.
+        Array/object fields (including `audience_ids`) are NOT nullable: an
+        explicit null is rejected with 422, an explicit [] or {} is a deliberate
+        clear, and omitting the field preserves its value. A PATCH with no
+        update field is rejected with 422 and does not consume a version.
+        The generated runtime OpenAPI schema MUST use plain
+        array/object/string types with no `null` branch and no `default: null`
+        for these properties; omission is expressed by the property not being
+        in `required`. Only `situation`, `category`, `description` and
+        `source_type` are declared `[string, "null"]`.
+      required: [expected_version]
+      additionalProperties: false
+      properties:
+        expected_version: {type: integer, minimum: 1}
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        name: {type: string, minLength: 1, maxLength: 200}
+        user_job: {type: string, minLength: 1, maxLength: 4000}
+        situation: {type: [string, "null"]}
+        desired_outcome: {type: string, minLength: 1, maxLength: 4000}
+        audience_ids: {type: array, items: {type: string}}
+        category: {type: [string, "null"], maxLength: 100}
+        description: {type: [string, "null"]}
+        context: {type: object}
+        success_criteria: {type: object}
+        priority: {type: integer, minimum: 1, maximum: 5}
+        source_type: {type: [string, "null"], maxLength: 100}
+        source_snapshot: {type: object}
+        status: {type: string, enum: [draft, active, paused, archived]}
+    Intent:
+      allOf:
+        - {$ref: "#/components/schemas/IntentCreate"}
+        - type: object
+          description: >-
+            Every writable field (priority, source_type, source_snapshot,
+            context, success_criteria) is returned by GET and persisted by
+            PATCH. `code` is immutable. `audience_ids` includes historical links
+            to archived audiences. `question_coverage` reports stale mappings.
+          properties:
+            id: {type: string, readOnly: true}
+            code: {type: string, readOnly: true, description: "Immutable after creation; PATCH rejects code"}
+            category: {type: string}
+            description: {type: [string, "null"]}
+            version: {type: integer}
+            archived_at: {type: [string, "null"], format: date-time}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+            question_coverage: {$ref: "#/components/schemas/GenericObject"}
+    IntentQuestionLinkCreate:
+      type: object
+      required: [question_id, question_version, role, coverage_note]
+      properties:
+        question_id: {type: string}
+        question_version: {type: integer, minimum: 1}
+        role: {type: string, enum: [primary, supporting, exploratory]}
+        coverage_note: {type: string, minLength: 1, maxLength: 2000}
+    IntentQuestionMapping:
+      type: object
+      description: >-
+        A mapping bound to a specific Question Version. A version older than the
+        current one is created directly as needs_review with review_required_at
+        set, and is reported as stale. A later version bump keeps that state.
+      required: [intent_id, question_id, question_version, role, mapping_status, stale]
+      properties:
+        intent_id: {type: string}
+        question_id: {type: string}
+        question_version: {type: integer, minimum: 1}
+        role: {type: string, enum: [primary, supporting, exploratory]}
+        coverage_note: {type: string}
+        mapping_status: {type: string, enum: [active, needs_review]}
+        review_required_at: {type: [string, "null"], format: date-time}
+        stale: {type: boolean}
+        current_version: {type: [integer, "null"]}
+        created_at: {type: string, format: date-time}
+    QuestionScope:
+      type: object
+      required: [question_id, question_version]
+      properties:
+        question_id: {type: string}
+        question_version: {type: integer, minimum: 1}
+    OptimizationUnitCreate:
+      type: object
+      additionalProperties: false
+      description: |
+        Draft creation. An incomplete Draft is legal (scope / metric_targets /
+        intent_ids / question_scope may be omitted); completeness is enforced at
+        draft->active. `is_mock` is server-derived and submitting it is a 422.
+        At activation every metric_targets entry is cross-checked against the
+        same state's scope (V9 §18.10): a concrete platform MUST be in
+        scope.platforms and a non-null channel MUST be in scope.coverage;
+        channel null means every allowed channel of that platform; a null
+        platform applies across the scope.
+      required: [brand_id, code, title, objective, success_criteria, acceptance_policy, actor_label]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        code: {type: string, minLength: 1, maxLength: 100}
+        title: {type: string, minLength: 1}
+        objective: {type: string, minLength: 1}
+        business_context: {type: string, default: ""}
+        scope:
+          type: [object, "null"]
+          description: |
+            ScopeSpec as implemented: `platforms[]` (non-empty string list),
+            `coverage[]` (non-empty list of channel names), `sample_types[]`
+            (declared business purpose, stored verbatim) and `window_days`
+            (1-365). The runtime models coverage as a flat cartesian product
+            platforms × coverage; there is NO per-platform {platform, channel}
+            pairing structure (the V9 §18.9 paired form is an unapproved
+            candidate design, not this API).
+        success_criteria:
+          type: array
+          minItems: 1
+          items: {type: object}
+        metric_targets:
+          type: [array, "null"]
+          items: {type: object}
+        acceptance_policy: {type: object}
+        priority: {type: integer, minimum: 1, maximum: 5, default: 3}
+        owner_label: {type: [string, "null"]}
+        intent_ids: {type: array, items: {type: string}}
+        question_scope: {type: array, items: {$ref: "#/components/schemas/QuestionScope"}}
+        actor_label: {type: string, minLength: 1}
+    OptimizationUnitUpdate:
+      type: object
+      additionalProperties: false
+      description: |
+        PATCH carries only explicitly present keys. Draft may change every field
+        below except expected_version / actor_label, including success_criteria
+        (V9 §18.4). active/paused accept only priority and owner_label. Every
+        accepted PATCH — including association-only bodies — bumps row_version.
+        Explicit null is a contract violation and is rejected with 422
+        (reason_code field_invalid) for every field except `owner_label`, whose
+        null clears the owner; omitting a field preserves its stored value. An
+        explicit [] on `intent_ids` / `question_scope` is a deliberate clear of
+        the association set; `success_criteria` may not be emptied. At
+        activation, metric_targets are cross-checked against the scope of the
+        same state (V9 §18.10): a concrete platform MUST be in scope.platforms
+        and a non-null channel MUST be in scope.coverage.
+      required: [expected_version, actor_label]
+      properties:
+        title: {type: [string, "null"]}
+        objective: {type: [string, "null"]}
+        business_context: {type: [string, "null"]}
+        scope: {type: [object, "null"]}
+        success_criteria:
+          type: [array, "null"]
+          items: {type: object}
+        metric_targets:
+          type: [array, "null"]
+          items: {type: object}
+        acceptance_policy: {type: [object, "null"]}
+        priority: {type: [integer, "null"], minimum: 1, maximum: 5}
+        owner_label: {type: [string, "null"]}
+        intent_ids: {type: [array, "null"], items: {type: string}}
+        question_scope:
+          type: [array, "null"]
+          items: {$ref: "#/components/schemas/QuestionScope"}
+        expected_version: {type: integer, minimum: 1}
+        actor_label: {type: string, minLength: 1}
+    OptimizationUnit:
+      type: object
+      description: Unit detail projection (`OptimizationUnitDetail` in code).
+      properties:
+        id: {type: string}
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        code: {type: string}
+        title: {type: string}
+        objective: {type: string}
+        business_context: {type: string}
+        status: {type: string, enum: [draft, active, paused, completed, archived]}
+        priority: {type: integer}
+        cycle_no: {type: integer}
+        cycle_started_at: {type: [string, "null"], format: date-time}
+        owner_label: {type: [string, "null"]}
+        is_mock: {type: boolean}
+        scope: {type: [object, "null"]}
+        success_criteria: {type: array, items: {type: object}}
+        metric_targets: {type: [array, "null"], items: {type: object}}
+        acceptance_policy: {type: object}
+        baseline_snapshot: {type: [object, "null"]}
+        baseline_batch_id: {type: [string, "null"]}
+        intent_ids: {type: array, items: {type: string}}
+        question_scope: {type: array, items: {$ref: "#/components/schemas/QuestionScope"}}
+        linked_task_ids: {type: array, items: {type: string}}
+        row_version: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        archived_at: {type: [string, "null"], format: date-time}
+    UnitTransition:
+      type: object
+      additionalProperties: false
+      required: [target_status, expected_version, actor_label]
+      description: |
+        Lifecycle request. `reason` is required (non-blank) for
+        active->paused, paused->active, completed->active and every ->archived
+        transition (05 §6.5); draft->active does not require it. The new-cycle
+        goal fields `objective` / `scope` / `metric_targets` apply to
+        completed->active only: omitting a field carries the previous value
+        into the new cycle, and an explicit null is rejected with 422
+        (reason_code field_invalid). The new cycle is validated as a whole: if
+        the request changes scope but not metric_targets, inherited targets
+        that fall outside the new scope reject the transition with 422
+        (reason_code field_invalid, V9 §18.10).
+      properties:
+        target_status: {type: string, enum: [active, paused, completed, archived]}
+        expected_version: {type: integer, minimum: 1}
+        baseline_batch_id: {type: [string, "null"]}
+        objective: {type: [string, "null"]}
+        scope: {type: [object, "null"]}
+        metric_targets:
+          type: [array, "null"]
+          items: {type: object}
+        acceptance: {type: [object, "null"]}
+        reason: {type: [string, "null"], maxLength: 4000}
+        actor_label: {type: string, minLength: 1}
+    QuestionScopeReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [question_version, expected_version, actor_label]
+      properties:
+        question_version: {type: integer, minimum: 1}
+        expected_version: {type: integer, minimum: 1}
+        actor_label: {type: string, minLength: 1}
+    IntentLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [intent_id, expected_version, actor_label]
+      properties:
+        intent_id: {type: string, minLength: 1}
+        relation_type: {type: string, default: primary}
+        expected_version: {type: integer, minimum: 1}
+        actor_label: {type: string, minLength: 1}
+    TaskAssociationRequest:
+      type: object
+      additionalProperties: false
+      required: [task_id, expected_version, actor_label]
+      properties:
+        task_id: {type: string, minLength: 1}
+        relation_type: {type: string, default: primary}
+        expected_version: {type: integer, minimum: 1}
+        actor_label: {type: string, minLength: 1}
+    Opportunity:
+      type: object
+      required: [opportunity_key, brand_id, kind, projection_digest]
+      properties:
+        opportunity_key: {type: string}
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        optimization_unit_id: {type: [string, "null"]}
+        kind: {type: string}
+        rule_version: {type: string}
+        diagnosis_ids: {type: array, items: {type: string}}
+        evidence_refs: {type: array, items: {type: object}}
+        counter_evidence: {type: array, items: {type: object}}
+        unknowns: {type: array, items: {type: string}}
+        recommended_actions: {type: array, items: {type: string}}
+        data_quality: {type: string}
+        adoptable: {type: boolean}
+        projection_digest: {type: string}
+    OpportunityAdoption:
+      type: object
+      required: [action_type, title, acceptance, priority, expected_projection_digest, idempotency_key]
+      properties:
+        optimization_unit_id: {type: [string, "null"]}
+        action_type: {type: string}
+        title: {type: string, minLength: 1, maxLength: 300}
+        acceptance: {type: string, minLength: 1, maxLength: 4000}
+        priority: {type: string, enum: [high, medium, low]}
+        expected_projection_digest: {type: string}
+        idempotency_key: {type: string, minLength: 1, maxLength: 160}
+    ContentDocumentCreate:
+      type: object
+      required: [brand_id, title, kind]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        title: {type: string, minLength: 1, maxLength: 500}
+        kind: {type: string, enum: [article, product_page, faq, video_script, other]}
+        source_asset_id: {type: [string, "null"]}
+        task_id: {type: [string, "null"]}
+        status: {type: string, enum: [draft, active, archived], default: draft}
+    ContentDocument:
+      allOf:
+        - {$ref: "#/components/schemas/ContentDocumentCreate"}
+        - type: object
+          properties:
+            id: {type: string}
+            current_version_id: {type: [string, "null"]}
+            created_at: {type: string, format: date-time}
+    ContentVersionCreate:
+      type: object
+      required: [body_markdown, idempotency_key]
+      properties:
+        body_markdown: {type: string, minLength: 1}
+        idempotency_key: {type: string, minLength: 1, maxLength: 160}
+        brief_snapshot: {type: object}
+        fact_refs: {type: array, items: {type: string}}
+        source_opportunity_digest: {type: [string, "null"]}
+    ContentVersion:
+      type: object
+      required: [id, document_id, version_no, content_hash]
+      properties:
+        id: {type: string}
+        document_id: {type: string}
+        version_no: {type: integer}
+        body_markdown: {type: string}
+        content_hash: {type: string}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+    FactGateResult:
+      type: object
+      properties:
+        version_id: {type: string}
+        content_hash: {type: string}
+        status: {type: string, enum: [passed, needs_review, blocked, not_run]}
+        rules_version: {type: string}
+        checks: {type: array, items: {type: object}}
+        blocked_claims: {type: array, items: {type: object}}
+        unknowns: {type: array, items: {type: string}}
+        checked_at: {type: string, format: date-time}
+    ContentReviewCreate:
+      type: object
+      required: [review_type, content_hash, decision, reason, idempotency_key]
+      properties:
+        idempotency_key: {type: string, minLength: 1, maxLength: 160}
+        review_type: {type: string, enum: [fact_check, editorial, compliance, final_approval]}
+        content_hash: {type: string}
+        decision: {type: string, enum: [approved, rejected, changes_requested, blocked]}
+        reason: {type: string, minLength: 1, maxLength: 4000}
+        checklist: {type: array, items: {type: object}}
+    PublicationCreate:
+      type: object
+      required: [brand_id, content_version_id, channel, idempotency_key]
+      properties:
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        content_version_id: {type: string}
+        channel: {type: string}
+        planned_at: {type: [string, "null"], format: date-time}
+        idempotency_key: {type: string, minLength: 1, maxLength: 160}
+    Publication:
+      type: object
+      properties:
+        id: {type: string}
+        brand_id: {$ref: "#/components/schemas/BrandId"}
+        content_version_id: {type: string}
+        channel: {type: string}
+        status: {type: string, enum: [planned, ready, handed_off, published, failed, unknown, cancelled]}
+        public_url: {type: [string, "null"], format: uri}
+        published_at: {type: [string, "null"], format: date-time}
+        confirmation_method: {type: [string, "null"]}
+    PublicationAttemptCreate:
+      type: object
+      required: [actor_label, reason, idempotency_key]
+      properties:
+        idempotency_key: {type: string, minLength: 1, maxLength: 160}
+        actor_label: {type: string, minLength: 1, maxLength: 120}
+        reason: {type: string, minLength: 1, maxLength: 4000}
+    PublicationConfirm:
+      type: object
+      required: [decision, confirmation_method, evidence_note, expected_version, idempotency_key]
+      properties:
+        expected_version: {type: integer, minimum: 1}
+        idempotency_key: {type: string, minLength: 1, maxLength: 160}
+        decision: {type: string, enum: [published, failed, unknown]}
+        public_url: {type: [string, "null"], format: uri}
+        published_at: {type: [string, "null"], format: date-time}
+        confirmation_method: {type: string, enum: [manual, official_receipt, other]}
+        evidence_note: {type: string, minLength: 1, maxLength: 4000}
+    PageAudience:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Audience"}}
+        next_cursor: {type: [string, "null"]}
+        total: {type: [integer, "null"]}
+    PageIntent:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Intent"}}
+        next_cursor: {type: [string, "null"]}
+        total: {type: [integer, "null"]}
+    PageOptimizationUnit:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/OptimizationUnit"}}
+        next_cursor: {type: [string, "null"]}
+        total: {type: [integer, "null"]}
+    PageOpportunity:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Opportunity"}}
+        next_cursor: {type: [string, "null"]}
+        total: {type: [integer, "null"]}
+    PageContentDocument:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/ContentDocument"}}
+        next_cursor: {type: [string, "null"]}
+        total: {type: [integer, "null"]}
+    PagePublication:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Publication"}}
+        next_cursor: {type: [string, "null"]}
+        total: {type: [integer, "null"]}
+    DiscoveryReleasePointer:
+      type: object
+      required: [version, snapshot_sha256]
+      properties:
+        version: {type: string}
+        snapshot_sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+    DiscoveryRegistryBrand:
+      type: object
+      required: [brand_id, active_geo_core_version, active_exploration_queue_version, active_alias_version]
+      properties:
+        brand_id: {type: string}
+        active_geo_core_version:
+          oneOf: [{$ref: "#/components/schemas/DiscoveryReleasePointer"}, {type: "null"}]
+        active_exploration_queue_version:
+          oneOf: [{$ref: "#/components/schemas/DiscoveryReleasePointer"}, {type: "null"}]
+        active_alias_version:
+          oneOf: [{$ref: "#/components/schemas/DiscoveryReleasePointer"}, {type: "null"}]
+    DiscoveryMetricsRegistry:
+      type: object
+      required: [schema_version, registry_revision, status, brands]
+      properties:
+        schema_version: {type: integer}
+        registry_revision: {type: string}
+        status: {type: string}
+        brands:
+          type: array
+          items: {$ref: "#/components/schemas/DiscoveryRegistryBrand"}
+    DiscoveryCoverageSummary:
+      type: object
+      required: [expected_slots, scheduled_slots, successful_slots, failed_slots, missing_slots, duplicate_slots, unknown_slots, unscheduled_slots, incomplete_slots, coverage_ratio, coverage_complete]
+      properties:
+        expected_slots: {type: integer}
+        scheduled_slots: {type: integer}
+        successful_slots: {type: integer}
+        failed_slots: {type: integer}
+        missing_slots: {type: integer}
+        duplicate_slots: {type: integer}
+        unknown_slots: {type: integer}
+        unscheduled_slots: {type: integer}
+        incomplete_slots: {type: integer}
+        coverage_ratio: {type: [number, "null"]}
+        coverage_complete: {type: boolean}
+    DiscoveryWindowSummary:
+      type: object
+      required: [id, batch_id, brand_id, start_at, end_at, status, plan_status, geo_core_version, member_set_digest, alias_version, sampling_rule_version, coverage]
+      properties:
+        id: {type: string}
+        batch_id: {type: string}
+        brand_id: {type: string}
+        start_at: {type: string, format: date-time}
+        end_at: {type: string, format: date-time}
+        status: {type: string}
+        plan_status: {type: string}
+        geo_core_version: {type: [string, "null"]}
+        member_set_digest: {type: [string, "null"]}
+        alias_version: {type: [string, "null"]}
+        sampling_rule_version: {type: string}
+        coverage: {$ref: "#/components/schemas/DiscoveryCoverageSummary"}
+    DiscoveryWindowList:
+      type: object
+      required: [brand_id, items]
+      properties:
+        brand_id: {type: string}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/DiscoveryWindowSummary"}
+    DiscoverySlotDetail:
+      type: object
+      required: [slot_id, question_id, question_version, question_type, platform, sample_ordinal, status, reason_code, attempt_count, observation_id, lineage, answer_sha256]
+      properties:
+        slot_id: {type: string}
+        question_id: {type: string}
+        question_version: {type: string}
+        question_type: {type: string}
+        platform: {type: string}
+        sample_ordinal: {type: integer}
+        status: {type: string, enum: [successful, failed, missing, duplicate, unknown, unscheduled, incomplete]}
+        reason_code: {type: [string, "null"]}
+        attempt_count: {type: integer}
+        observation_id: {type: [string, "null"]}
+        lineage: {type: [object, "null"], additionalProperties: true}
+        answer_sha256: {type: [string, "null"]}
+    DiscoveryWindowCoverage:
+      type: object
+      required: [window_id, brand_id, batch_id, geo_core_version, member_set_digest, alias_version, sampling_rule_version, start_at, end_at, status, plan_status, reason_code, expected_slots, scheduled_slots, successful_slots, failed_slots, missing_slots, duplicate_slots, unknown_slots, unscheduled_slots, incomplete_slots, coverage_ratio, coverage_complete, close_due, slots, coverage_snapshot, coverage_digest]
+      properties:
+        window_id: {type: string}
+        brand_id: {type: string}
+        batch_id: {type: string}
+        geo_core_version: {type: [string, "null"]}
+        member_set_digest: {type: [string, "null"]}
+        alias_version: {type: [string, "null"]}
+        sampling_rule_version: {type: string}
+        start_at: {type: string, format: date-time}
+        end_at: {type: string, format: date-time}
+        status: {type: string}
+        plan_status: {type: string}
+        reason_code: {type: [string, "null"]}
+        expected_slots: {type: integer}
+        scheduled_slots: {type: integer}
+        successful_slots: {type: integer}
+        failed_slots: {type: integer}
+        missing_slots: {type: integer}
+        duplicate_slots: {type: integer}
+        unknown_slots: {type: integer}
+        unscheduled_slots: {type: integer}
+        incomplete_slots: {type: integer}
+        coverage_ratio: {type: [number, "null"]}
+        coverage_complete: {type: boolean}
+        close_due: {type: boolean}
+        slots:
+          type: array
+          items: {$ref: "#/components/schemas/DiscoverySlotDetail"}
+        coverage_snapshot: {type: [object, "null"], additionalProperties: true}
+        coverage_digest: {type: [string, "null"]}
+    DiscoveryComparisonSide:
+      type: object
+      required: [start_at, end_at, coverage_snapshot]
+      properties:
+        start_at: {type: string, format: date-time}
+        end_at: {type: string, format: date-time}
+        coverage_snapshot: {type: [object, "null"], additionalProperties: true}
+    DiscoveryMetricBreakdown:
+      type: object
+      required: [key, numerator, denominator, exclusions]
+      properties:
+        key: {type: string}
+        numerator: {type: integer}
+        denominator: {type: integer}
+        exclusions:
+          type: array
+          items:
+            type: object
+            required: [reason, count]
+            properties:
+              reason: {type: string}
+              count: {type: integer}
+    DiscoveryMetric:
+      type: object
+      required: [name, numerator, denominator, rate, status]
+      properties:
+        name: {type: string, enum: [combined_fixed_baseline, unprompted_natural_discovery, branded_baseline]}
+        numerator: {type: integer}
+        denominator: {type: integer}
+        rate: {type: [number, "null"]}
+        status: {type: string, enum: [ready, insufficient_data]}
+        question_types: {type: array, items: {type: string}}
+        exclusions:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        by_question: {type: array, items: {$ref: "#/components/schemas/DiscoveryMetricBreakdown"}}
+        by_platform: {type: array, items: {$ref: "#/components/schemas/DiscoveryMetricBreakdown"}}
+        by_question_type: {type: array, items: {$ref: "#/components/schemas/DiscoveryMetricBreakdown"}}
+      additionalProperties: true
+    DiscoveryBaselineMetrics:
+      type: object
+      required: [combined_fixed_baseline, unprompted_natural_discovery, branded_baseline]
+      properties:
+        combined_fixed_baseline: {$ref: "#/components/schemas/DiscoveryMetric"}
+        unprompted_natural_discovery: {$ref: "#/components/schemas/DiscoveryMetric"}
+        branded_baseline: {$ref: "#/components/schemas/DiscoveryMetric"}
+    DiscoveryCohort:
+      type: object
+      required: [cohort_id, brand_id, queue_id, queue_version, platforms, channel, effective_config_fingerprint, alias_version, observation_window, member_questions, metrics]
+      properties:
+        cohort_id: {type: string}
+        brand_id: {type: string}
+        queue_id: {type: string}
+        queue_version: {type: [string, "null"]}
+        platforms: {type: array, items: {type: string}}
+        channel: {type: [string, "null"]}
+        effective_config_fingerprint: {type: [string, "null"]}
+        alias_version: {type: [string, "null"]}
+        observation_window: {type: object, additionalProperties: true}
+        adapter_diagnostics: {type: array, items: {type: object, additionalProperties: true}}
+        member_questions: {type: array, items: {type: object, additionalProperties: true}}
+        metrics: {$ref: "#/components/schemas/DiscoveryBaselineMetrics"}
+        independent_by_type: {type: array, items: {type: object, additionalProperties: true}}
+        pair_validation: {type: [object, "null"], additionalProperties: true}
+    DiscoveryExploration:
+      type: object
+      required: [status, data_quality, published_queues, metric, cohorts, unassigned_exclusions]
+      properties:
+        status: {type: string, enum: [ready, not_comparable, insufficient_data, not_published]}
+        data_quality:
+          type: object
+          required: [comparable, reason_codes, cohort_count, valid_cohort_count]
+          properties:
+            comparable: {type: boolean}
+            reason_codes: {type: array, items: {type: string}}
+            cohort_count: {type: integer}
+            valid_cohort_count: {type: integer}
+        published_queues:
+          type: array
+          items:
+            type: object
+            required: [queue_id, queue_version]
+            properties:
+              queue_id: {type: string}
+              queue_version: {type: [string, "null"]}
+        metric: {type: [object, "null"], additionalProperties: true}
+        cohorts: {type: array, items: {type: object, additionalProperties: true}}
+        unassigned_exclusions: {type: array, items: {type: object, additionalProperties: true}}
+    DiscoveryMetricsResponse:
+      type: object
+      required: [schema_version, status, data_quality, brand_id, query, metrics, published_scope, cohorts, unassigned_exclusions, unassigned_by_type, adapter_diagnostics, source_identity_diagnostics, out_of_scope_count, unattributed_count, identity_conflicts]
+      properties:
+        schema_version: {type: integer, const: 1}
+        status: {type: string, enum: [ready, not_comparable, insufficient_data, not_published]}
+        data_quality:
+          type: object
+          required: [comparable, reason_codes, cohort_count, valid_cohort_count]
+          properties:
+            comparable: {type: boolean}
+            reason_codes: {type: array, items: {type: string}}
+            cohort_count: {type: integer}
+            valid_cohort_count: {type: integer}
+        brand_id: {type: string}
+        query:
+          type: object
+          required: [window_semantics]
+          properties:
+            start_at: {type: [string, "null"]}
+            end_at: {type: [string, "null"]}
+            platforms: {type: [array, "null"], items: {type: string}}
+            window_semantics: {type: string, enum: ["[start_at, end_at)"]}
+        metrics:
+          oneOf: [{$ref: "#/components/schemas/DiscoveryBaselineMetrics"}, {type: "null"}]
+        published_scope:
+          type: object
+          additionalProperties: true
+          properties:
+            geo_core_version: {type: [string, "null"]}
+            geo_core_versions: {type: array, items: {type: string}}
+            alias_versions: {type: array, items: {type: string}}
+            member_questions: {type: array, items: {type: object, additionalProperties: true}}
+            exploration_queues: {type: array, items: {type: object, additionalProperties: true}}
+        cohorts: {type: array, items: {$ref: "#/components/schemas/DiscoveryCohort"}}
+        unassigned_exclusions: {type: array, items: {type: object, additionalProperties: true}}
+        unassigned_by_type: {type: array, items: {type: object, additionalProperties: true}}
+        adapter_diagnostics: {type: array, items: {type: object, additionalProperties: true}}
+        source_identity_diagnostics:
+          type: array
+          items:
+            type: object
+            required: [issue, count]
+            properties:
+              issue: {type: string}
+              count: {type: integer}
+        out_of_scope_count: {type: integer}
+        unattributed_count: {type: integer}
+        identity_conflicts: {type: array, items: {type: object, additionalProperties: true}}
+        exploration: {$ref: "#/components/schemas/DiscoveryExploration"}
+    DiscoveryMetricComparison:
+      type: object
+      required: [before, after, delta_percentage_points, status]
+      properties:
+        before: {type: object, additionalProperties: true}
+        after: {type: object, additionalProperties: true}
+        delta_percentage_points: {type: [number, "null"]}
+        status: {type: string, enum: [ready, insufficient_data]}
+    DiscoveryWindowComparison:
+      type: object
+      required: [status, reason_codes, before_window_id, after_window_id]
+      properties:
+        status: {type: string, enum: [ready, not_comparable, not_published, insufficient_data]}
+        reason_codes: {type: array, items: {type: string}}
+        before_window_id: {type: string}
+        after_window_id: {type: string}
+        brand_id: {type: string}
+        comparison_type: {type: string, enum: [descriptive]}
+        before: {$ref: "#/components/schemas/DiscoveryComparisonSide"}
+        after: {$ref: "#/components/schemas/DiscoveryComparisonSide"}
+        cohort_ids: {type: array, items: {type: string}}
+        cohorts: {type: array, items: {type: object, additionalProperties: true}}
+        independent_by_type: {type: object, additionalProperties: true}
+        metrics:
+          type: object
+          additionalProperties: true
+          properties:
+            combined_fixed_baseline: {$ref: "#/components/schemas/DiscoveryMetricComparison"}
+            unprompted_natural_discovery: {$ref: "#/components/schemas/DiscoveryMetricComparison"}
+            branded_baseline: {$ref: "#/components/schemas/DiscoveryMetricComparison"}
+      additionalProperties: true
+    DiscoveryOpportunity:
+      type: object
+      required: [id, type, brand_id, title, allowed_action_types, projection_digest]
+      properties:
+        id: {type: string}
+        type:
+          type: string
+          enum: [brand_absence, fact_conflict, source_verification_issue, competitor_mention, relative_mention_difference]
+        brand_id: {type: string}
+        title: {type: string}
+        status: {type: string}
+        scenario: {type: string}
+        competitor_brand_id: {type: [string, "null"]}
+        evidence_level: {type: string, enum: [verified, descriptive, needs_review, insufficient]}
+        priority: {type: string, enum: [high, medium, low]}
+        priority_basis: {type: string}
+        recommended_action: {type: string}
+        interpretation: {type: string}
+        scope: {type: object, additionalProperties: true}
+        evidence: {type: object, additionalProperties: true}
+        acceptance: {type: object, additionalProperties: true}
+        allowed_action_types: {type: array, items: {type: string}}
+        projection_digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+      additionalProperties: true
+    DiscoveryCompetitorAnalysis:
+      type: object
+      required: [status, reason_codes, competitor_set_version, competitors, opportunities, comparisons]
+      properties:
+        status: {type: string}
+        reason_codes: {type: array, items: {type: string}}
+        competitor_set_version: {type: [string, "null"]}
+        approval: {type: object, additionalProperties: true}
+        competitors: {type: array, items: {type: object, additionalProperties: true}}
+        opportunities: {type: array, items: {$ref: "#/components/schemas/DiscoveryOpportunity"}}
+        comparisons: {type: array, items: {type: object, additionalProperties: true}}
+      additionalProperties: true
+    DiscoveryOpportunitiesResponse:
+      type: object
+      required: [schema_version, status, data_quality, brand_id, query, opportunities]
+      properties:
+        schema_version: {type: integer, const: 1}
+        status: {type: string, enum: [ready, not_comparable, insufficient_data, not_published]}
+        data_quality: {type: object, additionalProperties: true}
+        brand_id: {type: string}
+        query: {type: object, additionalProperties: true}
+        opportunities: {type: array, items: {$ref: "#/components/schemas/DiscoveryOpportunity"}}
+        competitor_analysis: {$ref: "#/components/schemas/DiscoveryCompetitorAnalysis"}
+      additionalProperties: true
+    DiscoveryOpportunityTask:
+      type: object
+      required: [id, brand_id, title, action_type, status, priority, acceptance, version, fact_gate, is_mock, created_at, updated_at]
+      properties:
+        id: {type: string}
+        brand_id: {type: string}
+        diagnosis_id: {type: [string, "null"]}
+        title: {type: string}
+        action_type: {type: string}
+        status:
+          type: string
+          enum: [pending_review, approved, in_progress, awaiting_acceptance, awaiting_retest, closed, deferred, rejected, blocked]
+        priority: {type: string, enum: [high, medium, low]}
+        acceptance: {type: string}
+        version: {type: integer, minimum: 1}
+        approved_version: {type: [integer, "null"]}
+        fact_gate: {type: string, enum: [clear, blocked]}
+        is_mock: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        required_fact_ids: {type: array, items: {type: string}}
+        source_observation_ids: {type: array, items: {type: string}}
+        discovery_opportunity: {type: object, additionalProperties: true}
+      additionalProperties: true

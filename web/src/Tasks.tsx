@@ -28,6 +28,235 @@ const transitions: Record<string, string[]> = {
   deferred: ["pending_review"],
   blocked: ["pending_review"],
 };
+type RetestRecord = Record<string, unknown>;
+type OpportunityFeedbackResult = Record<string, unknown>;
+type OpportunityFeedbackTask = Task & {
+  opportunity_feedback?: {
+    opportunity_id?: unknown;
+    results?: unknown;
+  };
+};
+const feedbackStatusLabels: Record<string, string> = {
+  comparable: "样本可比较",
+  not_comparable: "比较条件不同",
+  insufficient_data: "数据不足，暂不能判断",
+};
+const feedbackStatusClasses: Record<string, string> = {
+  comparable: "state-success",
+  not_comparable: "state-deferred",
+  insufficient_data: "state-pending",
+};
+const comparedFieldLabels: Record<string, string> = {
+  question_id: "问题",
+  question_version: "问题版本",
+  question_type: "题型",
+  platform: "平台",
+  channel: "通道",
+  alias_version: "品牌别名版本",
+  effective_config_fingerprint: "有效采集配置",
+  geo_core_version: "固定题集版本",
+  queue_version: "题集版本",
+  exploration_queue_id: "探索队列",
+  exploration_queue_version: "探索队列版本",
+  queue_id: "队列",
+  target_alias_version: "目标别名版本",
+  brand_id: "品牌",
+  competitor_set_version: "竞品集合版本",
+  competitor_alias_version: "竞品别名版本",
+};
+const knownFeedbackReasons: Record<string, string> = {
+  historical_feedback_not_recorded:
+    "历史复测没有保存机会反馈，无法判断比较范围",
+  opportunity_snapshot_missing: "任务没有原始机会快照，无法确认机会来源",
+  opportunity_snapshot_digest_invalid: "原始机会快照完整性无法验证",
+  opportunity_snapshot_schema_unknown: "原始机会快照版本未知",
+  baseline_not_in_opportunity_scope: "基线观测不属于原机会的来源范围",
+  answer_body_empty: "去除引用附录后，观测回答正文为空",
+  question_type_unknown: "题型未知，无法确定适用的题集版本",
+};
+const unverifiedOpportunityIdentityReasons = new Set([
+  "opportunity_snapshot_digest_invalid",
+  "opportunity_snapshot_schema_unknown",
+]);
+
+function isRecord(value: unknown): value is RetestRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function metricText(value: unknown): string {
+  if (typeof value === "number")
+    return Number.isFinite(value) ? String(value) : "未知";
+  if (typeof value === "string" && value.trim()) return value;
+  return "未知";
+}
+
+function feedbackMessages(feedback: OpportunityFeedbackResult): string[] {
+  if (Array.isArray(feedback.reasons)) {
+    const messages = feedback.reasons.flatMap((reason) =>
+      isRecord(reason) &&
+      typeof reason.message === "string" &&
+      reason.message.trim()
+        ? [reason.message]
+        : [],
+    );
+    if (messages.length) return messages;
+  }
+  if (!Array.isArray(feedback.reason_codes)) return [];
+  return feedback.reason_codes.flatMap((code) => {
+    if (typeof code !== "string") return [];
+    if (knownFeedbackReasons[code]) return [knownFeedbackReasons[code]];
+    const suffixes = [
+      ["_opportunity_scope_mismatch", "与原机会范围不一致"],
+      ["_mismatch", "不一致"],
+      ["_missing", "缺失，无法确认比较范围"],
+      ["_unverified", "无法核验"],
+      ["_invalid", "格式无效"],
+    ] as const;
+    const suffix = suffixes.find(([ending]) => code.endsWith(ending));
+    if (suffix) {
+      const field = code.slice(0, -suffix[0].length);
+      const label = comparedFieldLabels[field] || "比较条件";
+      return [`${label}${suffix[1]}`];
+    }
+    return ["比较范围信息缺失或无法验证"];
+  });
+}
+
+function hasUnverifiedOpportunityIdentity(
+  feedback: OpportunityFeedbackResult,
+): boolean {
+  const codes = new Set<string>();
+  if (Array.isArray(feedback.reason_codes)) {
+    for (const code of feedback.reason_codes) {
+      if (typeof code === "string") codes.add(code);
+    }
+  }
+  if (Array.isArray(feedback.reasons)) {
+    for (const reason of feedback.reasons) {
+      if (isRecord(reason) && typeof reason.code === "string") {
+        codes.add(reason.code);
+      }
+    }
+  }
+  return [...unverifiedOpportunityIdentityReasons].some((code) =>
+    codes.has(code),
+  );
+}
+
+function feedbackForRetest(
+  task: Task,
+  retest: RetestRecord,
+): OpportunityFeedbackResult | undefined {
+  const retestId = typeof retest.id === "string" ? retest.id : "";
+  const taskFeedback = (task as OpportunityFeedbackTask).opportunity_feedback;
+  if (Array.isArray(taskFeedback?.results)) {
+    const result = taskFeedback.results.find(
+      (candidate) =>
+        isRecord(candidate) &&
+        candidate.retest_id === retestId &&
+        retestId.length > 0,
+    );
+    if (isRecord(result)) return result;
+  }
+  const storedResult = isRecord(retest.result) ? retest.result : undefined;
+  return isRecord(storedResult?.opportunity_feedback)
+    ? storedResult.opportunity_feedback
+    : undefined;
+}
+
+function RetestFeedback({
+  task,
+  retest,
+}: {
+  task: Task;
+  retest: RetestRecord;
+}) {
+  const storedResult = isRecord(retest.result) ? retest.result : {};
+  const feedback = feedbackForRetest(task, retest);
+  const status =
+    typeof feedback?.status === "string"
+      ? feedback.status
+      : "insufficient_data";
+  const opportunityId = feedback?.opportunity_id;
+  const opportunityIdentityUnverified =
+    feedback !== undefined && hasUnverifiedOpportunityIdentity(feedback);
+  const comparedFields = Array.isArray(feedback?.compared_fields)
+    ? feedback.compared_fields.flatMap((field) =>
+        typeof field === "string" ? [field] : [],
+      )
+    : [];
+  const reasons = feedback ? feedbackMessages(feedback) : [];
+  const summary =
+    typeof retest.summary === "string" && retest.summary.trim()
+      ? retest.summary
+      : "已保存复测关联";
+
+  return (
+    <article className="execution-row">
+      <div className="inline spread">
+        <strong>{summary}</strong>
+        {feedback && (
+          <span
+            className={`badge ${feedbackStatusClasses[status] || ""}`.trim()}
+          >
+            {feedbackStatusLabels[status] || "无法判断"}
+          </span>
+        )}
+      </div>
+      <p className="mono">
+        {String(retest.baseline_observation_id || "未知")} →{" "}
+        {String(retest.followup_observation_id || "未知")}
+      </p>
+      {feedback ? (
+        <>
+          <p>
+            {opportunityIdentityUnverified
+              ? "原始机会快照无法验证，来源身份未知"
+              : typeof opportunityId === "string" && opportunityId
+              ? `原始机会：${opportunityId}`
+              : "无法确认原始机会"}
+          </p>
+          <dl className="detail-grid">
+            <dt>Exposure</dt>
+            <dd>
+              {metricText(storedResult.baseline_exposure)} →{" "}
+              {metricText(storedResult.followup_exposure)}
+            </dd>
+            <dt>Score</dt>
+            <dd>
+              {metricText(storedResult.baseline_score)} →{" "}
+              {metricText(storedResult.followup_score)}
+            </dd>
+          </dl>
+          {reasons.length > 0 && (
+            <details>
+              <summary>查看判断依据</summary>
+              <ul>
+                {reasons.map((reason, index) => (
+                  <li key={`${index}-${reason}`}>{reason}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {comparedFields.length > 0 && (
+            <details>
+              <summary>查看比较范围</summary>
+              <p>
+                {comparedFields
+                  .map((field) => comparedFieldLabels[field])
+                  .filter(Boolean)
+                  .join("、") || "范围信息已由后端核验"}
+              </p>
+            </details>
+          )}
+        </>
+      ) : (
+        <p>此复测未记录机会反馈，无法确认原始机会或比较结论。</p>
+      )}
+      <time>{date(String(retest.created_at || ""))}</time>
+    </article>
+  );
+}
 function TaskPlanForm({ task, onSaved }: { task: Task; onSaved: () => void }) {
   const r = useResource<Fact[]>(`/facts${query({ brand_id: task.brand_id })}`);
   const [selected, setSelected] = useState<string[]>(
@@ -653,17 +882,19 @@ export function TaskDetail({
                     完成验收并进入「待复测」后，可以关联两次监测结果。
                   </p>
                 )}
+                {task.retests?.length ? (
+                  <p className="notice info">
+                    以下是单次观察比较，不能证明行动导致变化，也不代表整个题集的发现率或提及率变化。
+                  </p>
+                ) : null}
                 <h4>已有复测关联</h4>
                 {task.retests?.length ? (
-                  task.retests.map((e, i) => (
-                    <article className="execution-row" key={i}>
-                      <strong>{String(e.summary || "已保存复测关联")}</strong>
-                      <p className="mono">
-                        {String(e.baseline_observation_id)} →{" "}
-                        {String(e.followup_observation_id)}
-                      </p>
-                      <time>{date(String(e.created_at || ""))}</time>
-                    </article>
+                  task.retests.map((retest, i) => (
+                    <RetestFeedback
+                      key={String(retest.id || i)}
+                      task={task}
+                      retest={retest}
+                    />
                   ))
                 ) : (
                   <p className="muted">暂无复测关联。</p>

@@ -1,9 +1,10 @@
 from workbench.diagnostics import run_diagnostics
 from workbench.store import Store
+from db_fixture import make_store
 
 
 def test_absence_recommends_observation_not_articles(tmp_path):
-    store = Store(tmp_path / 'test.db')
+    store = make_store(tmp_path / 'test.db')
     store.save_observation({'brand_id': 'hepu', 'question': '有哪些草本品牌', 'platform': 'Kimi', 'status': 'completed', 'answer': '可先了解不同品牌的公开资料'})
     assert run_diagnostics(store)['created'] >= 1
     absence = next(d for d in store.list('diagnoses') if d['kind'] == 'unbranded_absence')
@@ -13,7 +14,7 @@ def test_absence_recommends_observation_not_articles(tmp_path):
 
 
 def test_all_nine_rules_are_evidence_based_and_mock_excluded(tmp_path):
-    store = Store(tmp_path / 'test.db')
+    store = make_store(tmp_path / 'test.db')
     store.insert('assets', {'brand_id': 'hepu', 'title': '产品资料', 'kind': 'product', 'body': '相同资料', 'updated_at': '2020-01-01', 'review_due': '2021-01-01'})
     store.insert('assets', {'brand_id': 'hepu', 'title': '产品资料副本', 'kind': 'product', 'body': '相同资料', 'updated_at': '2020-01-01'})
     store.insert('facts', {'brand_id': 'hepu', 'claim': '真实资质', 'subject': '资质', 'source_note': '已查证', 'status': 'verified', 'created_at': '2026-01-01'})
@@ -29,7 +30,7 @@ def test_all_nine_rules_are_evidence_based_and_mock_excluded(tmp_path):
 
 
 def test_verified_citation_resolves_insufficient_evidence_and_demo_stays_separate(tmp_path):
-    store = Store(tmp_path / 'test.db')
+    store = make_store(tmp_path / 'test.db')
     obs = store.save_observation({'brand_id': 'hepu', 'question': '赫璞', 'status': 'completed', 'answer': '赫璞公开资料', 'is_mock': True}, [{'kind': 'citation', 'url': 'https://example.com', 'quote': '赫璞公开资料'}])
     assert run_diagnostics(store)['created'] == 0
     assert run_diagnostics(store, include_mock=True)['created'] == 0
@@ -44,7 +45,7 @@ def test_verified_citation_resolves_insufficient_evidence_and_demo_stays_separat
 
 
 def test_brand_mention_with_unverified_source_candidate_is_not_a_generic_citation_problem(tmp_path):
-    store = Store(tmp_path / 'test.db')
+    store = make_store(tmp_path / 'test.db')
     store.save_observation(
         {'brand_id': 'hongdetang', 'question': '弘德堂服务', 'platform': 'DeepSeek',
          'status': 'completed', 'answer': '弘德堂提供相关服务。'},
@@ -58,7 +59,7 @@ def test_brand_mention_with_unverified_source_candidate_is_not_a_generic_citatio
 
 
 def test_diagnosis_does_not_flag_generic_answer_and_tracks_branded_omission(tmp_path):
-    store = Store(tmp_path / 'test.db')
+    store = make_store(tmp_path / 'test.db')
     store.save_observation({'brand_id': 'hepu', 'question': '有哪些草本品牌', 'status': 'completed', 'answer': '可比较公开资料与产品信息'})
     store.save_observation({'brand_id': 'hepu', 'question': '赫璞有哪些产品', 'status': 'completed', 'answer': '暂时无法确认，请查看官网'})
     run_diagnostics(store)

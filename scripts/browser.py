@@ -116,7 +116,7 @@ def set_window_visible(visible: bool) -> bool:
         'tell application "System Events"\n'
         f"    set _app to first process whose unix id is {pid}\n"
         "    repeat with _w in windows of _app\n"
-        f'        set value of attribute "AXMinimized" of _w to {str(visible).lower()}\n'
+        f'        set value of attribute "AXMinimized" of _w to {str(not visible).lower()}\n'
         "    end repeat\n"
         "end tell"
     )
@@ -246,7 +246,6 @@ def login(platform: str) -> int:
             except PlaywrightError:
                 stable = None
             time.sleep(2)
-        page.close()
     print("登录成功，状态已保存在常驻浏览器中" if ok else "登录超时/未完成")
     return 0 if ok else 1
 

@@ -7,6 +7,7 @@ from workbench.content_strategy import (
     semantic_overlap,
 )
 from workbench.store import Store, now
+from db_fixture import make_store
 
 
 def observation(store, question, answer, platform='Kimi'):
@@ -41,7 +42,7 @@ def test_normalize_opportunities_rejects_unobserved_sources_and_unverified_facts
 
 
 def test_strategy_ai_is_injected_and_one_call_covers_observation_cluster(tmp_path):
-    store = Store(tmp_path / 'strategy.db')
+    store = make_store(tmp_path / 'strategy.db')
     first = observation(store, '敏感肌日常如何选择护肤产品？', '回答讨论了成分和使用步骤。')
     second = observation(store, '敏感肌日常护肤要注意什么？', '回答讨论了成分和使用步骤。', '豆包')
     calls = []
@@ -87,7 +88,7 @@ def test_strategy_ai_is_injected_and_one_call_covers_observation_cluster(tmp_pat
 
 def test_strategy_includes_writer_skill_guidance_and_handoff_metadata(tmp_path, monkeypatch):
     import workbench.content_strategy as strategy_module
-    store = Store(tmp_path / 'strategy.db')
+    store = make_store(tmp_path / 'strategy.db')
     obs = observation(store, '赫璞舒络油是什么剂型？', '回答称包装为滚珠瓶。')
     monkeypatch.setattr(strategy_module, 'get_writer_guidance', lambda brand_id: {
         'available': True, 'version': 'skill-test-v1', 'sources': ['references/entities/赫璞-hepu.md'],
@@ -109,7 +110,7 @@ def test_strategy_includes_writer_skill_guidance_and_handoff_metadata(tmp_path, 
 
 
 def test_strategy_does_not_claim_single_brand_absence_is_content_opportunity(tmp_path):
-    store = Store(tmp_path / 'strategy.db')
+    store = make_store(tmp_path / 'strategy.db')
     observation(store, '适合日常使用的草本产品有哪些？', '回答介绍了若干产品，但没有目标品牌。')
     result = generate_strategy(store, 'hepu', 'brand_awareness', ['官网'], 3,
                                include_mock=False, analyzer=lambda _: {'opportunities': []})
@@ -118,7 +119,7 @@ def test_strategy_does_not_claim_single_brand_absence_is_content_opportunity(tmp
 
 
 def test_strategy_cache_reuses_identical_input_without_second_model_call(tmp_path):
-    store = Store(tmp_path / 'strategy.db')
+    store = make_store(tmp_path / 'strategy.db')
     observation(store, '敏感肌日常如何选择护肤产品？', '回答讨论了成分和使用步骤。')
     calls = []
 
@@ -136,7 +137,7 @@ def test_strategy_cache_reuses_identical_input_without_second_model_call(tmp_pat
 
 
 def test_task_limit_is_part_of_strategy_cache_key(tmp_path):
-    store = Store(tmp_path / 'strategy.db')
+    store = make_store(tmp_path / 'strategy.db')
     observation(store, '敏感肌护理有哪些需要核实的字段？', '回答提到产品信息字段。')
     calls = []
 
@@ -153,7 +154,7 @@ def test_task_limit_is_part_of_strategy_cache_key(tmp_path):
 
 
 def test_model_failure_falls_back_and_redacts_bearer_token(tmp_path):
-    store = Store(tmp_path / 'strategy.db')
+    store = make_store(tmp_path / 'strategy.db')
     observation(store, '用户如何查看赫璞的产品说明？', '回答未给出官方说明链接。')
 
     def failed(_):
@@ -220,7 +221,7 @@ def test_model_token_cost_is_calculated_from_usage_and_configured_rates(tmp_path
     monkeypatch.setattr(openai, 'OpenAI', FakeClient)
     monkeypatch.setattr(strategy, '_provider_configuration', lambda: (
         settings, ('deepseek', 'test-key', 'https://api.example.test/v1'), 'configured-model-id', 'ready'))
-    store = Store(tmp_path / 'strategy.db')
+    store = make_store(tmp_path / 'strategy.db')
     observation(store, '真实问题示例', '本地测试数据')
     result = generate_strategy(store, 'hepu', 'brand_awareness', ['官网'], 1)
     assert result['input_tokens'] == 100 and result['output_tokens'] == 20
@@ -228,7 +229,7 @@ def test_model_token_cost_is_calculated_from_usage_and_configured_rates(tmp_path
 
 
 def test_already_planned_writer_topic_blocks_duplicate_article_creation(tmp_path):
-    store = Store(tmp_path / 'strategy.db')
+    store = make_store(tmp_path / 'strategy.db')
     obs = store.save_observation({'brand_id': 'mediste', 'question': '美华康辰是谁？',
         'platform': 'Kimi', 'channel': 'web', 'status': 'completed', 'answer': '监测测试回答',
         'collected_at': now()})
@@ -269,7 +270,7 @@ def _asset(store, asset_id, brand_id, title, url, body, kind='article'):
 
 def test_isolated_acceptance_scenarios_cover_new_topic_duplicate_product_gap_and_b2b(tmp_path):
     """Scenario data is synthetic and isolated; it must never touch the workspace DB."""
-    store = Store(tmp_path / 'acceptance.db')
+    store = make_store(tmp_path / 'acceptance.db')
 
     hepu_obs = [
         observation(store, '敏感肌如何核对护肤产品标签信息？', '回答列出应查看包装标签的项目。', 'Kimi'),

@@ -7,6 +7,7 @@ from rich.console import Console
 from collectors.base import CollectResult
 from core.pipeline import GeoMonitorPipeline, PromptRecord
 from workbench.store import Store, now
+from db_fixture import make_store
 
 
 def test_source_ownership_matches_registered_content_url_without_claiming_whole_platform():
@@ -22,7 +23,7 @@ def test_runtime_capture_marks_only_the_registered_owned_source(tmp_path, monkey
     from collectors.base import CollectResult
     from workbench.runtime import Runtime
 
-    store = Store(tmp_path / 'local.db')
+    store = make_store(tmp_path / 'local.db')
     question = seed_question(store)
     store.insert('assets', {'brand_id': 'hongdetang', 'title': '弘德堂抖音视频',
         'url': 'https://www.douyin.com/video/123', 'kind': 'article', 'source_ownership': 'owned', 'updated_at': now()})
@@ -100,7 +101,7 @@ def seed_question(store, **overrides):
 
 def test_create_batch_is_durable_and_does_not_collect(tmp_path):
     from workbench.runtime import Runtime
-    store = Store(tmp_path / 'local.db')
+    store = make_store(tmp_path / 'local.db')
     seed_question(store)
     runtime = Runtime(store, demo=True)
     payload = {'brand_ids': ['hongdetang'], 'platforms': ['DeepSeek'], 'mode': 'web', 'idempotency_key': 'click-1'}
@@ -114,7 +115,7 @@ def test_create_batch_is_durable_and_does_not_collect(tmp_path):
 
 def test_demo_execution_is_excluded_from_business_metrics(tmp_path):
     from workbench.runtime import Runtime
-    store = Store(tmp_path / 'local.db')
+    store = make_store(tmp_path / 'local.db')
     seed_question(store)
     runtime = Runtime(store, demo=True)
     batch = runtime.create_batch({'brand_ids': ['hongdetang'], 'platforms': ['DeepSeek'], 'mode': 'web', 'idempotency_key': 'demo'})
@@ -129,7 +130,7 @@ def test_demo_execution_is_excluded_from_business_metrics(tmp_path):
 
 def test_restart_marks_running_jobs_interrupted_and_never_replays(tmp_path):
     from workbench.runtime import Runtime
-    store = Store(tmp_path / 'local.db')
+    store = make_store(tmp_path / 'local.db')
     seed_question(store)
     runtime = Runtime(store, demo=True)
     batch = runtime.create_batch({'brand_ids': ['hongdetang'], 'platforms': ['DeepSeek'], 'mode': 'web'})
@@ -143,7 +144,7 @@ def test_restart_marks_running_jobs_interrupted_and_never_replays(tmp_path):
 
 def test_api_only_rejects_platform_without_api_support(tmp_path):
     from workbench.runtime import Runtime
-    store = Store(tmp_path / 'local.db')
+    store = make_store(tmp_path / 'local.db')
     seed_question(store, platforms=['元宝'])
     runtime = Runtime(store, demo=True)
     result = runtime.preflight({'brand_ids': ['hongdetang'], 'platforms': ['元宝'], 'mode': 'api'})
@@ -183,7 +184,7 @@ def test_login_button_detection_uses_exact_names_without_regex_selector():
 def test_formal_workspace_defaults_sync_on_and_demo_defaults_off(tmp_path):
     from workbench.models import MonitorRequest
     from workbench.runtime import Runtime
-    store = Store(tmp_path / 'local.db')
+    store = make_store(tmp_path / 'local.db')
     formal = Runtime(store, demo=False, lock_path=tmp_path / 'formal.lock')
     demo = Runtime(store, demo=True, lock_path=tmp_path / 'demo.lock')
     assert MonitorRequest(brand_ids=['hongdetang'], platforms=['DeepSeek']).sync_remote is None
@@ -202,7 +203,7 @@ def test_workbench_sync_backend_forces_wecom_without_changing_cli_setting(tmp_pa
     from core.backend import BackendFacade
     from workbench.runtime import Runtime
 
-    store = Store(tmp_path / 'local.db')
+    store = make_store(tmp_path / 'local.db')
     runtime = Runtime(store, lock_path=tmp_path / 'formal.lock')
     settings = SimpleNamespace(wecom_fields_file='config/wecom_fields.json', write_backend='feishu',
         feishu_app_id='', feishu_app_secret='', feishu_app_token='', feishu_max_retry=1)

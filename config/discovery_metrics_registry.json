@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "registry_revision": "1",
+  "brands": [
+    {
+      "brand_id": "hongdetang",
+      "active_geo_core_version": null,
+      "active_exploration_queue_version": null,
+      "active_alias_version": null
+    },
+    {
+      "brand_id": "hepu",
+      "active_geo_core_version": null,
+      "active_exploration_queue_version": null,
+      "active_alias_version": null
+    },
+    {
+      "brand_id": "mediste",
+      "active_geo_core_version": null,
+      "active_exploration_queue_version": null,
+      "active_alias_version": null
+    }
+  ]
+}
